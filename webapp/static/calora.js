@@ -29,7 +29,7 @@
     { id: "baseline_fuel_price", label: "Gas price", unit: "DKK/MWh", min: 250, max: 1400, step: 10, fmt: (v) => Math.round(v) },
     { id: "equivalent_full_load_hours", label: "Full-load hours", unit: "h/yr", min: 2000, max: 8500, step: 100, fmt: (v) => Math.round(v) },
     { id: "grant_rate", label: "Grant rate", unit: "%", min: 0, max: 60, step: 1, fmt: (v) => Math.round(v) },
-    { id: "savings_share_tier1", label: "Provider share, early years", unit: "%", min: 40, max: 100, step: 1, fmt: (v) => Math.round(v) },
+    { id: "savings_share_tier1", label: "Investor share of savings", unit: "%", min: 40, max: 100, step: 1, fmt: (v) => Math.round(v) },
     { id: "loan_interest_rate", label: "Loan interest", unit: "%", min: 2, max: 14, step: 0.25, fmt: (v) => v.toFixed(2) },
   ];
   const list = $("lv-list");

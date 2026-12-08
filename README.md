@@ -4,13 +4,13 @@
 
 <h1 align="center">Calora</h1>
 
-<p align="center"><b>Is this heat pump worth building?</b><br>Feasibility studio for industrial heat pumps sold as heat-as-a-service.</p>
+<p align="center"><b>Is this heat pump worth building?</b><br>Investment studio for replacing industrial gas boilers with heat pumps.</p>
 
 ![Calora overview](docs/overview-light.png)
 
-A financial feasibility model for an industrial heat pump sold under a shared-savings (heat-as-a-service) contract, with a signed-in web app on top.
+A financial feasibility model for replacing an industrial gas boiler with a heat pump, with a signed-in web app on top.
 
-The provider finances, installs and owns the heat pump. The customer replaces gas-boiler heat and pays the provider a share of the energy-cost saving. The model tests whether the project is viable for both an investor (IRR above the hurdle rate, positive NPV) and a lender (DSCR above the covenant in every year).
+It compares the gas boiler with a heat pump year by year, finances the investment with grants, debt and equity, and tests whether the project is viable for both an investor (IRR above the hurdle rate, positive NPV) and a lender (DSCR above the covenant in every year). Third-party financing with a savings split between investor and site owner is one of the commercial structures it can model.
 
 All input values are illustrative demonstration values (a 1.5 MW small case and a 4 MW large case), not data from any real project.
 
@@ -25,7 +25,7 @@ All input values are illustrative demonstration values (a 1.5 MW small case and 
 
 ## Features
 
-- Year-by-year cash flow: energy, shared savings, depreciation, tax, debt service, cash balance
+- Year-by-year cash flow: energy, savings, depreciation, tax, debt service, cash balance
 - Equal-principal or sculpted loan repayment, loan sized to the funding gap
 - NPV, IRR, DSCR, payback, levelized cost of heat (LCOH), debt capacity
 - Break-even analysis and tornado charts

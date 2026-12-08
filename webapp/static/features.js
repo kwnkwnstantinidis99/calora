@@ -398,7 +398,7 @@
     }
     text("Proposal · " + today, W - M, y + (custLogo ? 16 : 6), 9, INK2, "normal", { align: "right" });
     y += 20;
-    text("Heat as a service", M, y + 8, 24, INK, "bold"); y += 12;
+    text("Your heat pump proposal", M, y + 8, 24, INK, "bold"); y += 12;
     text("for " + customer + (site ? ", " + site : ""), M, y + 6, 14, ACC); y += 11;
     if (contact) { text("Attention of " + contact, M, y + 4, 9.5, INK2); y += 7; }
     para("The provider designs, finances, installs, owns, operates and maintains a " + nf0.format(mw * 1000) + " kW industrial heat pump that replaces gas in your heat supply. You make no investment. You pay for the electricity the heat pump uses and pay the provider a share of what you save compared with running your gas boiler: " +
@@ -459,7 +459,7 @@
     const pages = doc.getNumberOfPages();
     for (let p = 1; p <= pages; p++) {
       doc.setPage(p);
-      text("Calora · Heat as a service · " + customer + (sender ? " · " + sender : ""), M, H - 8, 7.5, [123, 135, 131]);
+      text("Calora · " + customer + (sender ? " · " + sender : ""), M, H - 8, 7.5, [123, 135, 131]);
       text("Page " + p + " of " + pages, W - M, H - 8, 7.5, [123, 135, 131], "normal", { align: "right" });
     }
     const safe = customer.replace(/[^A-Za-z0-9æøåÆØÅ _-]+/g, "").trim().replace(/\s+/g, "_") || "customer";

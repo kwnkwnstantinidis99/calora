@@ -910,7 +910,7 @@ GRANT_PROGRAMS: Dict[str, Dict[str, Any]] = {
             "Relevant costs for small-scale projects = total CAPEX; maximum 60%. Applicants may request less "
             "to score better on cost efficiency.",
             "Eligible only for CAPEX between EUR 2.5M and 20M (about 18.7-149 mDKK).",
-            "Degree of innovation is scored first (threshold 9/15); a standard EaaS heat-pump install may fail it.",
+            "Degree of innovation is scored first (threshold 9/15); a standard heat-pump install may fail it.",
             "Full amount only if at least 75% of the planned GHG avoidance is reached; financial capacity is "
             "checked above EUR 60,000 (no trading history is a rejection risk).",
         ],

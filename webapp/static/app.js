@@ -674,7 +674,7 @@
     // ---- cover ----
     doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.setTextColor(...INK); doc.text("Calora · Heat pump feasibility report", M, y + 7); y += 11;
     doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...INK2);
-    doc.text(pdfText("Shared-savings model · report generated " + today + " · model version " + r.model_version + " · by " + (state.me ? state.me.name : "")), M, y + 3); y += 8;
+    doc.text(pdfText("Investment case · report generated " + today + " · model version " + r.model_version + " · by " + (state.me ? state.me.name : "")), M, y + 3); y += 8;
     const ok = v.investor_test && v.bank_test;
     doc.setFillColor(...(ok ? [227, 241, 230] : [251, 231, 229])); doc.rect(M, y, CW, 16, "F");
     doc.setFont("helvetica", "bold"); doc.setFontSize(15); doc.setTextColor(...(ok ? GOOD : BAD)); doc.text(pdfText(v.verdict), M + 4, y + 7);
