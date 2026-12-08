@@ -65,6 +65,6 @@ python -m webapp.cli create-user --email you@example.com --name "Your Name" --ro
 
 Run the tests with `python -m pytest tests webapp/tests -q`.
 
-## Licence of bundled assets
+## Licence
 
-Chart.js and jsPDF (MIT) are included under `webapp/static/vendor/`.
+Copyright © 2026 Konstantinos Konstantinidis. All rights reserved. The code is public for viewing only; see [LICENSE](LICENSE). Bundled third-party files (Chart.js, jsPDF) keep their own MIT licences under `webapp/static/vendor/`.

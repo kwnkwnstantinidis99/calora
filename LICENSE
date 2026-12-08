@@ -1,0 +1,11 @@
+Copyright (c) 2026 Konstantinos Konstantinidis. All rights reserved.
+
+This repository and its contents (source code, model, documentation, images
+and the Calora name and logo) are the property of the copyright holder.
+
+The code is published for viewing only. No permission is granted to copy,
+modify, distribute, sublicense, sell or use it, in whole or in part, for any
+purpose, without the prior written permission of the copyright holder.
+
+Third-party files keep their own licences: Chart.js and jsPDF (MIT), see
+webapp/static/vendor/.
