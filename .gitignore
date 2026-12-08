@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+webapp_data/*.db
+webapp_data/*.db-*
+webapp_data/.dev_secret_key
+.DS_Store
+*.xlsx
+*.docx
+*.pdf
+.pytest_cache/

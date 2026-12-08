@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calora · Heat pump feasibility</title>
+<link rel="icon" href="/static/brand/calora-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><img src="/static/brand/calora-mark.svg" alt="" width="34" height="34"><div><b>Calora</b><span>Heat-as-a-service studio</span></div></div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <div class="nav-h">Analyse</div>
+      <button role="tab" data-tab="results" aria-selected="true"><span class="ico" aria-hidden="true">◉</span><span class="lbl">Overview</span></button>
+      <button role="tab" data-tab="invest" aria-selected="false"><span class="ico" aria-hidden="true">◈</span><span class="lbl">Capital &amp; returns</span></button>
+      <button role="tab" data-tab="customer" aria-selected="false"><span class="ico" aria-hidden="true">◎</span><span class="lbl">Customer value</span></button>
+      <div class="nav-h">Stress test</div>
+      <button role="tab" data-tab="risk" aria-selected="false"><span class="ico" aria-hidden="true">◭</span><span class="lbl">Break-even</span></button>
+      <button role="tab" data-tab="sensitivity" aria-selected="false"><span class="ico" aria-hidden="true">◐</span><span class="lbl">Sensitivity</span></button>
+      <button role="tab" data-tab="nogrant" aria-selected="false"><span class="ico" aria-hidden="true">◇</span><span class="lbl">Without subsidy</span></button>
+      <button role="tab" data-tab="montecarlo" aria-selected="false"><span class="ico" aria-hidden="true">⁂</span><span class="lbl">Risk simulation</span></button>
+      <div class="nav-h">Market &amp; subsidy</div>
+      <button role="tab" data-tab="prices" aria-selected="false"><span class="ico" aria-hidden="true">⚡</span><span class="lbl">Market</span></button>
+      <button role="tab" data-tab="grants" aria-selected="false"><span class="ico" aria-hidden="true">▦</span><span class="lbl">Subsidy matrix</span></button>
+      <div class="nav-h">Workspace</div>
+      <button role="tab" data-tab="scenarios" aria-selected="false"><span class="ico" aria-hidden="true">❏</span><span class="lbl">Scenario library</span></button>
+      <button role="tab" data-tab="sources" aria-selected="false"><span class="ico" aria-hidden="true">☰</span><span class="lbl">Assumption register</span></button>
+      <button role="tab" data-tab="pipeline" aria-selected="false" hidden id="pipeline-tab"><span class="ico" aria-hidden="true">▤</span><span class="lbl">Deal pipeline</span></button>
+      <button role="tab" data-tab="admin" aria-selected="false" hidden id="admin-tab"><span class="ico" aria-hidden="true">⚙</span><span class="lbl">Team</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="user"><span class="avatar" aria-hidden="true">●</span><span id="user-name"></span></div>
+      <button class="btn ghost small" id="logout">Sign out</button>
+    </div>
+  </aside>
+  <div class="work">
+    <header class="topbar">
+      <div class="title"><h1 id="page-title">Overview</h1><span id="brand-sub">Industrial heat pump · shared-savings contract</span></div>
+      <div class="spacer"></div>
+      <span class="status-chip" id="status">Loading…</span>
+      <button class="btn small" id="toggle-inputs" aria-pressed="true" title="Open all assumptions">All assumptions</button>
+      <button class="btn primary small" id="export-pdf" disabled title="Download a PDF report of the current results">Export PDF</button>
+    </header>
+    <div class="layout">
+  <main class="main">
+
+
+    <!-- RESULTS -->
+    <section class="panel" data-panel="results">
+      <div class="hero">
+        <div class="verdict" id="verdict"></div>
+        <div class="card levers" id="levers"><div class="lv-head"><h3>Quick levers</h3><span class="small muted">Drag to test the big drivers. Everything else is under All assumptions.</span></div><div class="lv-list" id="lv-list"></div></div>
+      </div>
+      <div class="kpis scorecard" id="kpis"></div>
+      <ul class="warnings" id="warnings"></ul>
+      <div class="bento">
+        <div class="card b-wide"><div class="eyebrow">Cash available for debt service vs debt service (DKK)</div><div class="chart-box"><canvas id="ch-cfads"></canvas></div></div>
+        <div class="card"><div class="eyebrow">DSCR by year and covenant</div><div class="chart-box"><canvas id="ch-dscr"></canvas></div></div>
+        <div class="card"><div class="eyebrow">Loan balance and cash balance at year end (DKK)</div><div class="chart-box"><canvas id="ch-balance"></canvas></div></div>
+        <div class="card b-wide" id="co2-card">
+          <div class="eyebrow">CO₂ — gas baseline vs heat pump</div>
+          <div class="kpis" id="co2-kpis"></div>
+          <div class="chart-box"><canvas id="ch-co2"></canvas></div>
+          <p class="small muted" id="co2-note"></p>
+        </div>
+        <div class="card" id="gas-card">
+          <div class="eyebrow">Gas price the customer avoids (DKK/MWh)</div>
+          <div class="chart-box"><canvas id="ch-gas"></canvas></div>
+          <p class="small muted" id="gas-note"></p>
+        </div>
+        <div class="card"><div class="eyebrow">Funding requirement and sources (DKK)</div><div class="tbl" id="funding"></div></div>
+      </div>
+      <details class="fold" id="deal-card" open>
+        <summary><span id="deal-title">Deal structure</span></summary>
+        <div class="fold-body"><div class="tbl" id="deal-table"></div><p class="small muted" id="deal-note"></p></div>
+      </details>
+      <details class="fold">
+        <summary>Year-by-year cash flow (DKK)</summary>
+        <div class="fold-body"><div class="tbl" id="periods"></div></div>
+      </details>
+      <p class="draftnote" id="version-note"></p>
+    </section>
+
+    <!-- INVESTMENT CASE -->
+    <section class="panel" data-panel="invest" hidden>
+      <div class="card">
+        <h3>Sources &amp; uses of funds</h3>
+        <p class="small muted">Where every krone of the funding requirement goes, and where it comes from. Anything not covered by grant, loan or equity is shown as <b>Unfunded</b>.</p>
+        <div class="grid2">
+          <div><div class="eyebrow">Uses</div><div class="chart-box pie"><canvas id="ch-uses"></canvas></div></div>
+          <div><div class="eyebrow">Sources</div><div class="chart-box pie"><canvas id="ch-sources"></canvas></div></div>
+        </div>
+        <div class="tbl" id="su-table"></div>
+      </div>
+      <div class="card">
+        <h3>Maximum debt capacity at the DSCR covenant</h3>
+        <p class="small muted">The largest loan the project's cash flow can carry with no year below the covenant and the loan repaid within the horizon, next to the loan in the current run. Grant and equity are held as they are.</p>
+        <div class="kpis" id="dc-kpis"></div>
+        <div class="chart-box short"><canvas id="ch-debtcap"></canvas></div>
+        <p class="small muted" id="dc-note"></p>
+      </div>
+      <div class="card">
+        <h3>Payback period</h3>
+        <div class="kpis" id="pb-kpis"></div>
+        <div class="chart-box"><canvas id="ch-payback"></canvas></div>
+        <p class="small muted" id="pb-note"></p>
+      </div>
+      <div class="card">
+        <h3>Levelized cost of heat (LCOH) vs. the gas boiler</h3>
+        <p class="small muted">LCOH = present value of all costs ÷ present value of all heat delivered (DKK per MWh of heat), over the contract years at the project discount rate.</p>
+        <div class="kpis" id="lcoh-kpis"></div>
+        <div class="chart-box short"><canvas id="ch-lcoh"></canvas></div>
+        <p class="small muted" id="lcoh-note"></p>
+      </div>
+    </section>
+
+    <!-- BREAK-EVEN & TORNADO -->
+    <section class="panel" data-panel="risk" hidden>
+      <div class="card">
+        <h3>Break-even analysis</h3>
+        <p class="small muted">For each input, the value at which the project stops passing a test, with everything else as in the current run: <b>NPV = 0</b> (the same as IRR = discount rate, the investor test) and <b>minimum DSCR = covenant</b> (the bank test). The bar shows how far the input can move from today's value before that happens.</p>
+        <div class="row"><button class="btn primary" id="run-be">Recalculate</button><span class="small muted" id="be-status"></span></div>
+        <div class="chart-box tall"><canvas id="ch-be"></canvas></div>
+        <div class="tbl" id="be-table"></div>
+      </div>
+      <div class="card">
+        <h3>Tornado chart</h3>
+        <p class="small muted">Every input moved down and up by the same percentage, one at a time, everything else held. The longest bars are the inputs the result depends on most.</p>
+        <div class="row">
+          <div class="field"><label for="tor-metric">Result</label><select id="tor-metric"><option value="npv">Project NPV (post-grant)</option><option value="min_dscr">Minimum DSCR</option><option value="irr">Project IRR (post-grant)</option></select></div>
+          <div class="field"><label for="tor-swing">Change in each input (± %)</label><input type="number" id="tor-swing" value="15" min="1" max="50" step="1"></div>
+          <button class="btn primary" id="run-tor">Run</button>
+        </div>
+        <div class="chart-box tall"><canvas id="ch-tornado"></canvas></div>
+        <div class="tbl" id="tor-table"></div>
+      </div>
+    </section>
+
+    <!-- CUSTOMER -->
+    <section class="panel" data-panel="customer" hidden>
+      <div class="card">
+        <h3>What the customer saves</h3>
+        <p class="small muted">Each bar is the customer's gas bill without the heat pump. With the heat pump it is split into what the customer pays for electricity and other heat-pump costs, the provider's fee, and what the customer keeps.</p>
+        <div class="kpis" id="cust-kpis"></div>
+        <div class="chart-box tall"><canvas id="ch-customer"></canvas></div>
+        <div class="tbl" id="cust-table"></div>
+        <p class="small muted" id="cust-note"></p>
+      </div>
+      <div class="card" id="proposal-card">
+        <h3>Customer proposal (PDF)</h3>
+        <p class="small muted">A short proposal for the customer, built from the current inputs: what they pay today, what they pay with the provider, what they keep each year and the CO₂ they avoid. It leaves out the provider's internal figures (IRR, DSCR, loan, grant).</p>
+        <div class="row">
+          <div class="field"><label for="pp-customer">Customer (company)</label><input type="text" id="pp-customer" maxlength="120" placeholder="e.g. Nordic Foods A/S"></div>
+          <div class="field"><label for="pp-site">Site</label><input type="text" id="pp-site" maxlength="120" placeholder="e.g. Odense plant"></div>
+          <div class="field"><label for="pp-contact">Attention of</label><input type="text" id="pp-contact" maxlength="120" placeholder="name, title"></div>
+          <div class="field"><label for="pp-sender">From (provider)</label><input type="text" id="pp-sender" maxlength="120"></div>
+          <div class="field"><label for="pp-logo">Customer logo (optional)</label><input type="file" id="pp-logo" accept="image/png,image/jpeg,image/svg+xml"></div>
+          <button class="btn primary" id="pp-make">Download proposal</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ENERGY PRICES -->
+    <section class="panel" data-panel="prices" hidden>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h3>Market prices (Energinet)</h3>
+          <div class="row" style="align-items:center">
+            <div class="field" style="flex:0 0 auto"><label for="mk-area">Price area</label><select id="mk-area"><option value="DK1">DK1 — West Denmark</option><option value="DK2" selected>DK2 — East Denmark</option></select></div>
+            <button class="btn primary" id="mk-refresh">Fetch latest prices</button>
+          </div>
+        </div>
+        <p class="small muted" id="mk-status"></p>
+        <div class="kpis" id="mk-kpis"></div>
+        <div class="grid2">
+          <div><div class="eyebrow">Monthly average, DKK/MWh (market price, before tariffs and taxes)</div><div class="chart-box"><canvas id="ch-mk-monthly"></canvas></div></div>
+          <div><div class="eyebrow" id="mk-day-title">Electricity today and tomorrow, DKK/MWh by hour</div><div class="chart-box"><canvas id="ch-mk-day"></canvas></div></div>
+        </div>
+        <div class="grid2">
+          <div><div class="eyebrow">Gas, neutral gas price per day, last 90 days, DKK/MWh (before tariffs and taxes)</div><div class="chart-box"><canvas id="ch-mk-gas"></canvas></div></div>
+          <div><div class="eyebrow">Electricity vs gas, daily average, last 90 days, DKK/MWh</div><div class="chart-box"><canvas id="ch-mk-daily"></canvas></div></div>
+        </div>
+        <p class="small muted" id="mk-note"></p>
+      </div>
+
+      <div class="card">
+        <h3>What the customer pays: gas boiler vs heat pump</h3>
+        <p class="small muted">Market price + network tariffs + taxes, line by line, for this project's heat demand (from the inputs on the left). All amounts excl. VAT.</p>
+        <div class="row">
+          <div class="field" style="flex:0 1 220px"><label for="bl-area">Price area</label><select id="bl-area"><option value="DK1">DK1 — West Denmark</option><option value="DK2" selected>DK2 — East Denmark</option></select></div>
+          <div class="field"><label for="bl-period">Market prices</label><select id="bl-period">
+            <option value="12m" selected>Average, last 12 months</option><option value="30d">Average, last 30 days</option>
+            <option value="3y">Average, last 3 years</option><option value="5y">Average, last 5 years</option>
+            <option value="model">Backed out of the model's prices</option><option value="custom">Enter by hand</option></select></div>
+          <div class="field" id="bl-custom-e" hidden><label for="bl-spot">Electricity (DKK/MWh)</label><input type="number" id="bl-spot" step="1"></div>
+          <div class="field" id="bl-custom-g" hidden><label for="bl-gas">Gas (DKK/MWh)</label><input type="number" id="bl-gas" step="1"></div>
+          <div class="field"><label for="bl-use">The heat is used for</label><select id="bl-use"><option value="process" selected>Process heat (tax refunds)</option><option value="space">Space heating / hot water</option></select></div>
+          <div class="field" style="flex:0 1 110px"><label for="bl-year">Tax rules for</label><select id="bl-year"><option>2026</option><option>2027</option><option>2028</option><option>2029</option><option>2030</option></select></div>
+        </div>
+        <div class="row">
+          <div class="field" style="flex:1.4 1 240px"><label for="bl-owner">Customer's grid company</label><select id="bl-owner"><option value="">— assumption (50 DKK/MWh) —</option></select></div>
+          <div class="field" style="flex:1.6 1 260px"><label for="bl-code">Grid tariff</label><select id="bl-code" disabled><option value="">—</option></select></div>
+          <button class="btn" id="bl-owners">Load grid companies</button>
+        </div>
+        <div class="kpis" id="bl-kpis"></div>
+        <div class="chart-box tall"><canvas id="ch-bill"></canvas></div>
+        <div class="grid2">
+          <div><div class="eyebrow">Gas boiler</div><div class="tbl" id="bl-gas-table"></div></div>
+          <div><div class="eyebrow">Heat pump</div><div class="tbl" id="bl-el-table"></div></div>
+        </div>
+        <div class="card" style="background:var(--sunk)">
+          <div class="eyebrow">Compared with the model's prices</div>
+          <div class="tbl" id="bl-compare"></div>
+          <div class="row"><button class="btn primary" id="bl-apply">Use these prices in the model</button><span class="small muted" id="bl-apply-note"></span></div>
+        </div>
+        <ul class="warnings" id="bl-warnings"></ul>
+        <details class="group"><summary><span>Rates and sources (editable)</span></summary><div class="tbl" id="bl-rates"></div></details>
+      </div>
+
+      <div class="card">
+        <h3>Value of flexibility: run in the cheap hours</h3>
+        <p class="small muted">A hot-water store lets the heat pump run when power is cheap and rest when it is expensive. For the last 12 months of hourly prices, the cheapest schedule is found for each store size and compared with running evenly.</p>
+        <div class="row">
+          <div class="field"><label for="fx-hours">Store sizes (hours of average demand)</label><input type="text" id="fx-hours" value="0, 2, 4, 8, 12, 24"></div>
+          <button class="btn primary" id="fx-run">Calculate</button>
+          <span class="small muted" id="fx-status"></span>
+        </div>
+        <div class="kpis" id="fx-kpis"></div>
+        <div class="chart-box short"><canvas id="ch-flex"></canvas></div>
+        <div class="tbl" id="fx-table"></div>
+        <ul class="small muted" id="fx-assumptions"></ul>
+      </div>
+    </section>
+
+    <!-- SENSITIVITY -->
+    <section class="panel" data-panel="sensitivity" hidden>
+      <div class="card">
+        <h3>Grant rate scenarios</h3>
+        <p class="small muted">For each grant rate the loan is re-sized to close the funding gap and both repayment methods are run on the current inputs.</p>
+        <div class="row"><div class="field"><label for="grant-rates">Grant rates (%)</label><input type="text" id="grant-rates" value="0, 40, 45, 50, 55, 60"></div><button class="btn primary" id="run-grant">Run</button></div>
+        <div class="tbl" id="grant-table"></div>
+        <div class="chart-box" hidden id="grant-chart-box"><canvas id="ch-grant"></canvas></div>
+      </div>
+      <div class="card">
+        <h3>One-variable sensitivity</h3>
+        <p class="small muted">Varies one input across a range, everything else held at the current values. Values in % are entered as percentages.</p>
+        <div class="row">
+          <div class="field"><label for="sens-var">Variable</label><select id="sens-var"></select></div>
+          <div class="field"><label for="sens-from">From</label><input type="number" id="sens-from"></div>
+          <div class="field"><label for="sens-to">To</label><input type="number" id="sens-to"></div>
+          <div class="field"><label for="sens-steps">Points</label><input type="number" id="sens-steps" value="9" min="2" max="41"></div>
+          <button class="btn primary" id="run-sens">Run</button>
+        </div>
+        <div class="chart-box" hidden id="sens-chart-box"><canvas id="ch-sens"></canvas></div>
+        <div class="tbl" id="sens-table"></div>
+      </div>
+    </section>
+
+    <!-- NO GRANT -->
+    <section class="panel" data-panel="nogrant" hidden>
+      <div class="card">
+        <h3>Can the project be financed without any grant?</h3>
+        <p class="small muted">Grant is set to 0 and everything else is taken from the current inputs. For each combination of contract length, loan tenor, years at the tier-1 share and the tier-2 share, the model reports the project's own returns, whether a loan for the whole funding need passes the covenant, and the largest sculpted loan the cash flow carries at the sizing target, which shows what is still left to fund. Loan tenors longer than the contract are skipped.</p>
+        <div class="row">
+          <div class="field"><label for="ng-contract">Contract length (years)</label><input type="text" id="ng-contract" value="10, 12, 15"></div>
+          <div class="field"><label for="ng-tenor">Loan tenor (years)</label><input type="text" id="ng-tenor" value="10, 12, 15"></div>
+          <div class="field"><label for="ng-tier1">Years at tier-1 share</label><input type="text" id="ng-tier1" value="5, 7, 8, 9"></div>
+          <div class="field"><label for="ng-tier2">Tier-2 share to the provider (%)</label><input type="text" id="ng-tier2" value="50, 55"></div>
+          <button class="btn primary" id="run-ng">Run</button>
+        </div>
+        <p class="small muted" id="ng-assumptions"></p>
+      </div>
+      <div class="verdict" id="ng-headline" hidden></div>
+      <div class="card" id="ng-matrix-card" hidden>
+        <h3>Still to fund after the maximum loan (mDKK)</h3>
+        <p class="small muted">Loan tenor equal to the contract length. 0 means the loan alone covers the funding need. A cell marked “IRR” fails the investor test.</p>
+        <div id="ng-matrices" class="stack"></div>
+      </div>
+      <div class="card" id="ng-chart-card" hidden>
+        <div class="eyebrow" id="ng-chart-title"></div>
+        <div class="chart-box"><canvas id="ch-ng"></canvas></div>
+      </div>
+      <div class="card" id="ng-table-card" hidden>
+        <h3>Every combination</h3>
+        <p class="small muted"><b>Open</b> loads a case into Results with the loan at its maximum (sculpted) and the rest entered as equity, so you can see its year-by-year cash flow.</p>
+        <div class="tbl" id="ng-table"></div>
+      </div>
+    </section>
+
+    <!-- GRANTS x SIZE -->
+    <section class="panel" data-panel="grants" hidden>
+      <div class="card" id="gc-card">
+        <h3>Grant check for this project</h3>
+        <p class="small muted">Which programme fits the project in the current inputs and roughly how much it gives. Erhvervspuljen is shown under both readings of its 2-year payback rule (whole-project saving vs the customer's own saving), because which one applies is not yet confirmed.</p>
+        <div class="row">
+          <div class="field"><label for="gc-enterprise">Applicant (customer) size</label><select id="gc-enterprise"><option value="large">Large enterprise</option><option value="medium">Medium enterprise</option><option value="small">Small enterprise</option></select></div>
+          <div class="field" style="flex:2 1 300px"><label for="gc-category">Erhvervspuljen category</label><select id="gc-category"><option value="heat_pump">Heat pump, SCOP ≥ 2.3 (§ 11, stk. 4)</option><option value="conversion">Conversion from fossil fuel (§ 11, stk. 2)</option><option value="general">General energy efficiency (§ 11, stk. 1)</option></select></div>
+          <button class="btn primary" id="gc-run">Check</button>
+        </div>
+        <div id="gc-out" class="grid2"></div>
+      </div>
+      <div class="card">
+        <h3>Which heat-pump sizes pass, for each grant rate</h3>
+        <p class="small muted">Pick a grant programme. Every cell is a full model run for one grant rate and one heat-pump size, with the programme's payment timing, caps and eligibility, the loan sized to close the funding gap, and everything else as in the current inputs. CAPEX for each size comes from the curve below (straight lines between the points); O&amp;M scales with CAPEX at today's percentage.</p>
+        <div class="row">
+          <div class="field"><label for="gs-program">Grant programme</label><select id="gs-program"></select></div>
+          <div class="field" id="gs-cat-field"><label for="gs-category">Project category</label><select id="gs-category"></select></div>
+          <div class="field" id="gs-ent-field"><label for="gs-enterprise">Applicant (customer) size</label><select id="gs-enterprise"><option value="large">Large enterprise</option><option value="medium">Medium enterprise</option><option value="small">Small enterprise</option></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="gs-rates">Grant rates (%)</label><input type="text" id="gs-rates"></div>
+          <div class="field"><label for="gs-sizes">Heat-pump sizes (MW thermal)</label><input type="text" id="gs-sizes"></div>
+          <div class="field" style="flex:1.4 1 240px"><label for="gs-curve">CAPEX curve (MW:mDKK, equipment + installation)</label><input type="text" id="gs-curve"></div>
+          <button class="btn primary" id="run-gs">Run</button>
+        </div>
+        <div id="gs-info" class="small muted"></div>
+      </div>
+      <div class="card" id="gs-matrix-card" hidden>
+        <h3 id="gs-title"></h3>
+        <div class="gs-legend small">
+          <span class="gs-key pass">Passes both tests</span>
+          <span class="gs-key pass_sculpted">Passes with sculpted repayment</span>
+          <span class="gs-key fail_bank">Fails the bank test</span>
+          <span class="gs-key fail_investor">Fails the investor test</span>
+          <span class="gs-key not_eligible">Not eligible</span>
+        </div>
+        <div class="tbl" id="gs-matrix"></div>
+        <p class="small muted" id="gs-foot"></p>
+      </div>
+    </section>
+
+    <!-- SCENARIOS -->
+    <section class="panel" data-panel="scenarios" hidden>
+      <div class="card" id="save-card">
+        <h3>Save the current inputs as a scenario</h3>
+        <p class="small muted">A scenario stores your input changes, not the results. Opening it re-runs the current model.</p>
+        <div class="row">
+          <div class="field"><label for="sc-name">Name</label><input type="text" id="sc-name" maxlength="120"></div>
+          <div class="field" style="flex:2 1 260px"><label for="sc-desc">Description</label><input type="text" id="sc-desc" maxlength="2000"></div>
+          <div class="field"><label for="sc-folder">Folder</label><input type="text" id="sc-folder" maxlength="80" list="sc-folders" placeholder="(none)"><datalist id="sc-folders"></datalist></div>
+          <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sc-shared"> Visible to all users</label>
+          <button class="btn primary" id="sc-save">Save</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:center"><h3>Saved scenarios</h3><button class="btn" id="sc-compare" disabled>Compare selected</button></div>
+        <div class="tbl" id="sc-list"></div>
+      </div>
+      <div class="card" id="compare-card" hidden>
+        <h3>Comparison</h3>
+        <div class="tbl" id="compare-table"></div>
+        <div class="chart-box"><canvas id="ch-compare"></canvas></div>
+      </div>
+    </section>
+
+    <!-- MONTE CARLO -->
+    <section class="panel" data-panel="montecarlo" hidden>
+      <div class="card">
+        <h3>Monte Carlo: how likely is the project to pass?</h3>
+        <p class="small muted">The model is run thousands of times. In every run the switched-on variables take a random value from their range; everything else stays as in the chosen inputs, and the loan is re-sized to close the funding gap. The result is a distribution of outcomes instead of one number. A variable can only be switched on with a range: ranges come from the inputs' own low/high values or from you, never from the model.</p>
+        <div class="row">
+          <div class="field" style="flex:1.6 1 240px"><label for="mc-source">Inputs</label><select id="mc-source"></select></div>
+          <div class="field"><label for="mc-runs">Runs</label><input type="number" id="mc-runs" min="100" max="20000" step="100" value="10000"></div>
+          <div class="field"><label for="mc-seed">Seed (blank = new random draw)</label><input type="text" id="mc-seed" inputmode="numeric" value="42"></div>
+          <button class="btn primary" id="run-mc">Run</button>
+        </div>
+        <div class="tbl" id="mc-vars"></div>
+        <div class="row mc-fill">
+          <span class="small muted">Blank ranges:</span>
+          <div class="field" style="flex:0 0 90px"><label for="mc-fill-pct">± %</label><input type="number" id="mc-fill-pct" min="1" max="90" step="1" value="10"></div>
+          <button class="btn small" id="mc-fill">Fill around today's value (illustrative)</button>
+          <button class="btn small" id="mc-reset">Reset to the inputs' own ranges</button>
+        </div>
+        <div class="row mc-fill">
+          <span class="small muted">Price ranges from market data:</span>
+          <div class="field" style="flex:0 0 150px"><label for="mc-mk-area">Area</label><select id="mc-mk-area"><option value="DK1">DK1</option><option value="DK2" selected>DK2</option></select></div>
+          <div class="field" style="flex:0 0 150px"><label for="mc-mk-window">History</label><select id="mc-mk-window"><option value="3">Last 3 years</option><option value="5" selected>Last 5 years</option></select></div>
+          <button class="btn small" id="mc-market">Use market ranges for electricity and gas</button>
+          <div class="field" style="flex:0 0 190px"><label for="mc-rho">Electricity–gas correlation</label><input type="number" id="mc-rho" min="-0.99" max="0.99" step="0.05" value="0"></div>
+        </div>
+        <p class="small muted" id="mc-market-note"></p>
+        <p class="small muted" id="mc-note"></p>
+        <div class="mc-progress" id="mc-progress" hidden><div class="track"><div class="bar" id="mc-bar"></div></div><span class="small" id="mc-progress-text"></span></div>
+      </div>
+      <div class="card" id="mc-result-card" hidden>
+        <h3 id="mc-title"></h3>
+        <div class="kpis mc-kpis" id="mc-kpis"></div>
+        <div class="chart-box"><canvas id="ch-mc"></canvas></div>
+        <div class="tbl" id="mc-stats"></div>
+        <p class="small muted" id="mc-foot"></p>
+      </div>
+      <div class="card">
+        <h3>Earlier runs for these inputs</h3>
+        <div class="tbl" id="mc-history"></div>
+      </div>
+    </section>
+
+    <!-- SOURCES -->
+    <section class="panel" data-panel="sources" hidden>
+      <div class="card"><h3>Every input, with its status and source</h3><div class="tbl" id="sources-table"></div></div>
+    </section>
+
+    <!-- PIPELINE -->
+    <section class="panel" data-panel="pipeline" hidden>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h3>Project pipeline</h3>
+          <div class="row" style="align-items:center">
+            <span class="status-chip" id="pl-crm"></span>
+            <button class="btn" id="pl-import" hidden>Import deals from HubSpot</button>
+            <a class="btn" id="pl-csv" href="/api/pipeline/export.csv" download>Export CSV</a>
+            <button class="btn primary" id="pl-new">New project</button>
+          </div>
+        </div>
+        <p class="small muted">Every customer project from first contact to signed contract, with its data checklist and its feasibility scenario. Visible to admins and analysts only. Pushing a project to the CRM sends its name, company, contact, stage and headline results (size, customer saving, provider fee, CO₂, verdict) — never the model or its inputs.</p>
+        <div class="kpis" id="pl-kpis"></div>
+        <div class="pl-board" id="pl-board"></div>
+      </div>
+      <div class="card" id="pl-editor" hidden></div>
+    </section>
+
+    <!-- ADMIN -->
+    <section class="panel" data-panel="admin" hidden>
+      <div class="card">
+        <h3>Add a user</h3>
+        <div class="row">
+          <div class="field"><label for="nu-email">E-mail</label><input type="email" id="nu-email"></div>
+          <div class="field"><label for="nu-name">Name</label><input type="text" id="nu-name"></div>
+          <div class="field"><label for="nu-pass">Initial password (min 12)</label><input type="password" id="nu-pass" autocomplete="new-password"></div>
+          <div class="field"><label for="nu-role">Role</label><select id="nu-role"><option value="viewer">Viewer — runs the model</option><option value="analyst">Analyst — also saves scenarios</option><option value="admin">Admin — also manages users</option></select></div>
+          <button class="btn primary" id="nu-add">Add</button>
+        </div>
+      </div>
+      <div class="card"><h3>Users</h3><div class="tbl" id="users-table"></div></div>
+    </section>
+  </main>
+  <aside class="rail" aria-label="Inputs">
+    <div class="rail-head">
+      <div class="eyebrow">Inputs</div>
+      <input type="text" id="search" placeholder="Search inputs…" aria-label="Search inputs">
+      <label class="toggle" for="size-loan"><input type="checkbox" id="size-loan" checked>
+        <span><b>Size the loan to close the funding gap</b><br><span class="small muted">The loan amount is solved so grant + loan + equity cover the full funding requirement.</span></span></label>
+      <div class="rail-tools">
+        <span class="small muted" id="changed-count">No changes from the base case (1.5 MW small case)</span>
+        <button class="btn small" id="reset-all" disabled>Reset all</button>
+      </div>
+    </div>
+    <div id="groups"></div>
+  </aside>
+    </div>
+  </div>
+</div>
+<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+<div class="toast" id="toast" hidden></div>
+<script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/calora-charts.js"></script>
+<script src="/static/vendor/jspdf.umd.min.js"></script>
+<script src="/static/vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/features.js"></script>
+<script src="/static/pipeline.js"></script>
+<script src="/static/calora.js"></script>
+</body>
+</html>

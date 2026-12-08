@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Calora</title>
+<link rel="icon" href="/static/brand/calora-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="login-wrap">
+  <section class="login-hero">
+    <div class="logo"><img src="/static/brand/calora-mark.svg" alt="" width="44" height="44"><div><b>Calora</b><span>Heat-as-a-service studio</span></div></div>
+    <div>
+      <h2>Is this heat pump worth building?</h2>
+      <ul>
+        <li>Shared-savings cash flows, year by year</li>
+        <li>Investor and lender tests in one verdict</li>
+        <li>Grants, market prices and Monte Carlo risk</li>
+      </ul>
+    </div>
+    <div class="foot">Illustrative demonstration data.</div>
+  </section>
+  <section class="login-side">
+    <form class="login" id="login-form" novalidate>
+      <h1>Welcome back</h1>
+      <p class="muted small">Sign in with your account.</p>
+      <div class="field"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required></div>
+      <div class="error" id="error" role="alert"></div>
+      <button class="btn primary" type="submit" id="submit">Sign in</button>
+    </form>
+  </section>
+</div>
+<script src="/static/login.js"></script>
+</body>
+</html>
