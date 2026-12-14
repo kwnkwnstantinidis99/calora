@@ -25,6 +25,12 @@ Variables (from the spec in the Obsidian note "monte_carlo.py"):
                                                 capacity x full-load hours, so the plant and its
                                                 CAPEX stay the same size)
     grant               uniform                 grant_rate (grant_expected follows rate > 0)
+    opex                triangular              opex_uncertainty_factor (x provider O&M)   [2026-12-14]
+    interest_rate       normal                  loan_interest_rate (nominal)               [2026-12-14]
+    inflation           uniform                 inflation_rate                             [2026-12-14]
+
+    Every other input (tariffs, escalations, contract terms, tax) is held at
+    its value: the Monte Carlo only moves the variables above.
 
     The spec's seventh variable, "energy_sale_price", has no counterpart in a
     shared-savings model: The provider's revenue is a share of the customer's
@@ -36,7 +42,9 @@ Normal distributions read low/high as the 5th and 95th percentiles around the
 current value (sd = (high - low) / (2 x 1.645)); prices are floored at zero.
 Variables are sampled independently, except that electricity and gas can be
 drawn as a correlated pair (``price_correlation``, e.g. from market data:
-in Denmark gas often sets the power price). 0 = independent, the default.
+in Denmark gas often sets the power price). Default 0.6 (changed 2026-12-14
+from 0 = independent): gas-fired plants set the Danish/German marginal power
+price in many hours, so the two move together; 0 draws them independently.
 
 Loan: when ``size_loan_to_gap`` is on (the website default) the loan is
 re-sized in every run so grant + loan + equity cover the funding
@@ -55,7 +63,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
-from .engine import run_projection
+from .engine import real_discount_rate, run_projection
 from .investment import compute_grant, compute_investment_budget
 from .schema import InputSet
 
@@ -92,7 +100,18 @@ VARIABLES: Dict[str, Dict[str, str]] = {
     "cop": {"label": "Heat pump COP", "distribution": "normal_clipped", "unit": "x"},
     "useful_heat": {"label": "Useful heat (full-load hours)", "distribution": "uniform", "unit": "h/yr"},
     "grant": {"label": "Grant rate", "distribution": "uniform", "unit": "share"},
+    "opex": {"label": "O&M cost multiplier", "distribution": "triangular", "unit": "x"},
+    "interest_rate": {"label": "Loan interest rate (nominal)", "distribution": "normal", "unit": "share"},
+    "inflation": {"label": "Inflation", "distribution": "uniform", "unit": "share"},
 }
+
+DEFAULT_PRICE_CORRELATION = 0.6
+
+# Model input behind each single-input variable (capex has two).
+INPUT_FOR = {"electricity_price": "electricity_price", "gas_price": "baseline_fuel_price",
+             "cop": "system_cop", "useful_heat": "equivalent_full_load_hours", "grant": "grant_rate",
+             "opex": "opex_uncertainty_factor", "interest_rate": "loan_interest_rate",
+             "inflation": "inflation_rate"}
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +130,14 @@ def current_value(inputs: InputSet, key: str) -> float:
         return float(inputs.require("equivalent_full_load_hours"))
     if key == "grant":
         return float(inputs.require("grant_rate")) if inputs.value("grant_expected") else 0.0
+    if key in ("opex", "inflation"):
+        input_id = INPUT_FOR[key]
+        default = 1.0 if key == "opex" else 0.0
+        if input_id not in inputs or inputs.value(input_id) is None:
+            return default
+        return float(inputs.value(input_id))
+    if key == "interest_rate":
+        return float(inputs.require("loan_interest_rate"))
     raise KeyError(key)
 
 
@@ -134,9 +161,7 @@ def default_specs(inputs: InputSet) -> List[VariableSpec]:
             if None not in (lo1, hi1, lo2, hi2):
                 low, high, source = lo1 + lo2, hi1 + hi2, "capex_equipment + capex_installation_integration low/high"
         else:
-            input_id = {"electricity_price": "electricity_price", "gas_price": "baseline_fuel_price",
-                        "cop": "system_cop", "useful_heat": "equivalent_full_load_hours",
-                        "grant": "grant_rate"}[key]
+            input_id = INPUT_FOR[key]
             low, high = _input_range(inputs, input_id)
             if low is not None:
                 source = f"{input_id} low/high"
@@ -222,6 +247,12 @@ def apply_draw(inputs: InputSet, draw: Dict[str, float]) -> InputSet:
         ov["system_cop"] = float(draw["cop"])
     if "useful_heat" in draw:
         ov["equivalent_full_load_hours"] = float(min(max(draw["useful_heat"], 0.0), 8760.0))
+    if "opex" in draw and "opex_uncertainty_factor" in inputs:
+        ov["opex_uncertainty_factor"] = float(max(draw["opex"], 0.0))
+    if "interest_rate" in draw:
+        ov["loan_interest_rate"] = float(max(draw["interest_rate"], 0.0))
+    if "inflation" in draw and "inflation_rate" in inputs:
+        ov["inflation_rate"] = float(draw["inflation"])
     if "grant" in draw:
         rate = float(min(max(draw["grant"], 0.0), 1.0))
         ov["grant_rate"] = rate
@@ -264,13 +295,16 @@ class MonteCarloResult:
     irr_post_grant: List[Optional[float]]
     min_dscr: List[Optional[float]]
     funding_gap: List[Optional[float]]
+    avg_dscr: List[Optional[float]] = field(default_factory=list)       # incl. commissioning
+    min_dscr_all: List[Optional[float]] = field(default_factory=list)   # incl. commissioning
     summary: Dict[str, Any] = field(default_factory=dict)
     not_implemented: Dict[str, str] = field(default_factory=lambda: dict(SPEC_NOT_IMPLEMENTED))
 
     def to_dict(self, include_runs: bool = False) -> Dict[str, Any]:
         d = asdict(self)
         if not include_runs:
-            for k in ("npv_pre_grant", "npv_post_grant", "irr_pre_grant", "irr_post_grant", "min_dscr", "funding_gap"):
+            for k in ("npv_pre_grant", "npv_post_grant", "irr_pre_grant", "irr_post_grant", "min_dscr", "funding_gap",
+                      "avg_dscr", "min_dscr_all"):
                 d.pop(k)
         return d
 
@@ -282,16 +316,17 @@ def _one_run(args) -> tuple:
         sampled = sampled.with_overrides({"loan_amount": loan_to_close_gap(sampled)})
     r = run_projection(sampled)
     if r.errors:
-        return (None, None, None, None, None, None)
+        return (None, None, None, None, None, None, None, None)
     return (r.project_npv_pre_grant, r.project_npv_post_grant,
             r.project_irr_pre_grant.value, r.project_irr_post_grant.value,
-            r.min_dscr, r.funding.funding_gap if r.funding else None)
+            r.min_dscr, r.funding.funding_gap if r.funding else None,
+            r.avg_dscr, r.min_dscr_all)
 
 
 def run_monte_carlo(inputs: InputSet, n_runs: int = 10_000, seed: Optional[int] = None,
                     specs: Optional[Sequence[VariableSpec]] = None, size_loan_to_gap: bool = True,
                     workers: int = 1, bins: int = 30, progress=None,
-                    price_correlation: float = 0.0) -> MonteCarloResult:
+                    price_correlation: float = DEFAULT_PRICE_CORRELATION) -> MonteCarloResult:
     """Run ``n_runs`` engine projections with the usable variables sampled.
     Same seed and specs -> identical results (samples are drawn up front, so
     parallel workers do not change them)."""
@@ -314,16 +349,17 @@ def run_monte_carlo(inputs: InputSet, n_runs: int = 10_000, seed: Optional[int] 
             rows.append(_one_run(t))
             if progress and i % 250 == 0:
                 progress(i, n_runs)
-    cols = list(zip(*rows)) if rows else [[] for _ in range(6)]
+    cols = list(zip(*rows)) if rows else [[] for _ in range(8)]
     result = MonteCarloResult(
         n_runs=n_runs, seed=seed,
         variables=[{**asdict(s), "used": s.is_usable(), "current": current_value(inputs, s.key)} for s in specs],
         npv_pre_grant=list(cols[0]), npv_post_grant=list(cols[1]),
         irr_pre_grant=list(cols[2]), irr_post_grant=list(cols[3]),
         min_dscr=list(cols[4]), funding_gap=list(cols[5]),
+        avg_dscr=list(cols[6]), min_dscr_all=list(cols[7]),
     )
     covenant = inputs.value("dscr_covenant")
-    hurdle = inputs.value("discount_rate_project")
+    hurdle = real_hurdle(inputs)
     result.summary = summarize(result, covenant=covenant, hurdle=hurdle, bins=bins)
     result.summary["price_correlation"] = float(price_correlation or 0.0)
     return result
@@ -370,6 +406,8 @@ def summarize(res: MonteCarloResult, covenant: Optional[float], hurdle: Optional
         "npv_pre_grant": _stats(res.npv_pre_grant),
         "irr_post_grant": _stats(res.irr_post_grant),
         "min_dscr": _stats(res.min_dscr),
+        "avg_dscr": _stats(res.avg_dscr),
+        "min_dscr_all": _stats(res.min_dscr_all),
         "p_npv_positive": p_pos,
         "p_dscr_meets_covenant": dscr_ok,
         "p_both_tests": both_ok,
@@ -377,6 +415,13 @@ def summarize(res: MonteCarloResult, covenant: Optional[float], hurdle: Optional
         "histogram_npv_post_grant": histogram(npv, bins),
         "covenant": covenant, "hurdle": hurdle,
     }
+
+
+def real_hurdle(inputs: InputSet) -> Optional[float]:
+    """The discount rate in the same (real) basis as the engine's IRRs."""
+    if inputs.value("discount_rate_project") is None:
+        return None
+    return real_discount_rate(inputs)
 
 
 def cache_key(payload: Dict[str, Any]) -> str:

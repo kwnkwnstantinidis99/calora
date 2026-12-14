@@ -4,7 +4,7 @@ the solvers against the engine itself."""
 import pytest
 
 from heatpump_model.default_inputs import build_default_inputs
-from heatpump_model.engine import run_projection
+from heatpump_model.engine import real_discount_rate, run_projection
 from heatpump_model.funding_gap import close_gap_with_loan
 from heatpump_model.investment_case import (
     break_even,
@@ -44,7 +44,7 @@ def test_sources_and_uses_shows_shortfall_as_unfunded():
 def test_payback_matches_cumulative_cash_flow():
     inputs = _inputs()
     r = run_projection(inputs)
-    pb = payback(r, inputs.require("discount_rate_project"))
+    pb = payback(r, r.discount_rate_used)
     flows = [p.unlevered_cash_flow_post_grant for p in r.periods]
     assert pb.cumulative[-1] == pytest.approx(sum(flows))
     assert pb.simple_years is not None
@@ -114,7 +114,7 @@ def test_debt_capacity_is_not_capped_at_the_funding_need():
 # ---- break-even ----------------------------------------------------------------
 def test_break_even_finds_npv_zero_cop():
     inputs = _inputs()
-    rate = inputs.require("discount_rate_project")
+    rate = real_discount_rate(inputs)  # IRRs are real
 
     def npv_at(cop):
         r = run_projection(inputs.with_overrides({"system_cop": cop}))

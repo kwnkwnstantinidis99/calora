@@ -71,6 +71,25 @@ class ProjectionResult:
     dscr_covenant: Optional[float] = None
     covenant_breach_periods: List[int] = field(default_factory=list)
 
+    # Added 2026-12-14. min_dscr / whole_period_dscr above are the COVENANT
+    # view (operating periods only); these include the commissioning year(s).
+    min_dscr_all: Optional[float] = None
+    min_dscr_all_period: Optional[int] = None
+    avg_dscr: Optional[float] = None             # mean of yearly DSCRs, commissioning included
+    avg_dscr_operating: Optional[float] = None   # mean of yearly DSCRs, operating years only
+    # Basis of the figures: every amount is REAL (period-0 kroner).
+    price_basis: str = "real"
+    inflation_rate: float = 0.0
+    discount_rate_used: Optional[float] = None   # real rate actually used to discount
+    discount_rate_basis: str = "real"            # basis of the discount_rate_project input
+    loan_rate_nominal: Optional[float] = None
+    loan_rate_real: Optional[float] = None       # Fisher-equivalent real cost of debt
+    grant_tax_treatment: str = "exempt"
+    residual_value: float = 0.0                  # real DKK, received at disposal_period
+    working_capital_release: float = 0.0         # real DKK
+    disposal_period: Optional[int] = None
+    project_irr_post_grant_nominal: Optional[float] = None
+
 
 def _missing_required_inputs(inputs: InputSet) -> List[str]:
     missing = [i.id for i in inputs.missing() if i.id not in NULLABLE_BY_DESIGN]
@@ -245,24 +264,102 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
         )
 
     tax_rate = inputs.require("corporate_tax_rate")
-    depreciable_base = budget.equipment + budget.installation_integration + \
-        budget.one_time_project_costs + budget.contingency
 
-    annual_depreciation = 0.0
-    depreciation_years = 0
-    declining_rate = 0.0
-    book_value_remaining = 0.0
+    # ---- Real terms (added 2026-12-14) ------------------------------------
+    # Every price, cost and escalation in the inputs is REAL (period-0
+    # kroner). Contracts fixed in kroner are NOMINAL and lose real value with
+    # inflation, so they are converted here, period by period, with the
+    # deflator 1 / (1 + inflation)^n:
+    #   - the loan (balance, interest, principal): the schedule is built at the
+    #     bank's nominal rate and each payment is deflated. That is the same
+    #     as carrying the debt at the Fisher real rate (1 + i) / (1 + pi) - 1;
+    #   - tax depreciation and loss carry-forwards (historic cost, in kroner);
+    #   - the grant (a fixed kroner amount) and the funded working capital and
+    #     liquidity reserve when they are released.
+    # Cash held by the company is assumed to earn interest equal to inflation
+    # (zero real interest), so the cash balance needs no deflating.
+    # inflation_rate = 0 reproduces the original (no inflation) model exactly.
+    inflation = float(_opt(inputs, "inflation_rate", 0.0) or 0.0)
+    if inflation <= -1.0:
+        raise ValueError("inflation_rate must be above -100%")
+
+    def deflator(n: int) -> float:
+        return 1.0 / (1.0 + inflation) ** n
+
+    # ---- End of the contract: disposal, residual value, releases ---------
+    # (added 2026-12-14) The asset leaves the company when the contract ends
+    # (or at the end of the horizon, if that comes first): it is sold or
+    # handed over at its residual value, the funded working capital and
+    # liquidity reserve are released, and overhead stops. Nothing happens
+    # after that period.
+    last_contract_period = commissioning_delay_years + contract_years
+    disposal_period = min(last_contract_period, horizon)
+    years_operated = max(0, disposal_period - commissioning_delay_years)
+    gross_base = budget.equipment + budget.installation_integration + \
+        budget.one_time_project_costs + budget.contingency
+    rv_method = str(_opt(inputs, "residual_value_method", "none") or "none")
+    if rv_method not in ("none", "linear_life"):
+        raise NotImplementedError(
+            f"residual_value_method={rv_method!r} -- supported: 'none', 'linear_life'.")
+    residual_value_real = 0.0
+    if rv_method == "linear_life":
+        life = float(_opt(inputs, "technical_lifetime_years", 20) or 20)
+        capture = float(_opt(inputs, "residual_value_capture", 0.0) or 0.0)
+        remaining = max(0.0, 1.0 - years_operated / life) if life > 0 else 0.0
+        residual_value_real = gross_base * remaining * capture
+    release_wc = bool(_opt(inputs, "release_working_capital_at_end", 1))
+    wc_release_nominal = (budget.initial_working_capital + budget.liquidity_reserve) if release_wc else 0.0
+    if disposal_period < horizon:
+        warnings.append(
+            f"The contract ends in period {disposal_period}, before the end of the horizon "
+            f"({horizon}): the asset is disposed of then and periods {disposal_period + 1}.."
+            f"{horizon} carry no cash flows.")
+
+    # ---- Grant tax treatment (added 2026-12-14) ---------------------------
+    # "reduce_base" (default): the grant reduces the tax depreciation base
+    #     (Danish AL section 44-style treatment of investment grants).
+    # "taxable": the grant is taxable income in the year it is received.
+    # "exempt": neither (the original behaviour -- overstates the benefit).
+    grant_tax = str(_opt(inputs, "grant_tax_treatment", "exempt") or "exempt")
+    if grant_tax not in ("reduce_base", "taxable", "exempt"):
+        raise NotImplementedError(
+            f"grant_tax_treatment={grant_tax!r} -- supported: 'reduce_base', 'taxable', 'exempt'.")
+    grant_total_nominal = grant.expected_cash if grant.grant_expected else 0.0
+    net_base = max(0.0, gross_base - grant_total_nominal) if grant_tax == "reduce_base" else gross_base
+
     if depreciation_method == "straight_line":
         depreciation_years = int(round(inputs.require("depreciation_years")))
-        annual_depreciation = depreciable_base / depreciation_years if depreciation_years > 0 else 0.0
-    else:  # declining_balance
+    else:
         declining_rate = inputs.require("depreciation_declining_rate")
-        book_value_remaining = depreciable_base
+
+    def depreciation_schedule(base: float):
+        """Nominal tax depreciation by period, and the book value written off
+        at disposal (deducted against the sale proceeds)."""
+        dep = [0.0] * (horizon + 1)
+        book = base
+        for n in range(1, disposal_period + 1):
+            op = n - commissioning_delay_years
+            if op < 1:
+                continue
+            if depreciation_method == "straight_line":
+                d = base / depreciation_years if (depreciation_years > 0 and op <= depreciation_years) else 0.0
+            else:
+                d = book * declining_rate
+            d = min(d, book)
+            dep[n] = d
+            book -= d
+        return dep, book
+
+    dep_gross, book_left_gross = depreciation_schedule(gross_base)
+    dep_net, book_left_net = depreciation_schedule(net_base)
 
     corporate_overhead = inputs.require("corporate_overhead")
+    # O&M multiplier (added 2026-12-14): 1 = the provider costs as entered.
+    # Lets the Monte Carlo vary O&M without touching the individual lines.
+    opex_factor = float(_opt(inputs, "opex_uncertainty_factor", 1.0))
     # Payroll (added 2026-09-29): staff cost charged only once the project
-    # earns revenue (contract active), escalating from the first operating
-    # year. Optional inputs -- absent means 0, so older input sets still run.
+    # earns revenue (contract active), escalating (real) from the first
+    # operating year. Optional inputs -- absent means 0.
     payroll_base = float(inputs.value("payroll_annual") or 0.0)
     payroll_esc = float(inputs.value("payroll_escalation") or 0.0)
     wc_change = inputs.require("annual_working_capital_change")
@@ -272,27 +369,29 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
     fuel_esc = inputs.require("fuel_price_escalation")
     base_elec_price = inputs.require("electricity_price")
     base_fuel_price = inputs.require("baseline_fuel_price")
-    # Gas price path (added 2026-10-01): commodity + CO2 tax + optional ETS2,
-    # by calendar year -- see fuel_price.py. Older input sets without these
-    # inputs keep the original base * (1 + escalation)^(n-1) behaviour.
     price_path = uses_price_path(inputs)
     year0 = int(round(inputs.value("period0_calendar_year"))) if price_path else None
 
-    # Running net-operating-loss carryforward pools (Danish corporate tax
-    # allows losses to be carried forward indefinitely against future
-    # taxable profit). Kept separate for the levered view (post-interest
-    # taxable_profit) and the unlevered/project view (pre-interest
-    # unlevered_taxable_profit), since those are two different profit
-    # series with their own sign patterns. SIMPLIFICATION: Denmark also
-    # limits offsetting losses above an indexed threshold (~9.135m DKK in
-    # 2023 terms) to 60% of the profit above that threshold in a single
-    # year ("underskudsfremfoerselsbegraensning") -- that partial-offset
-    # cap is NOT modelled here; full offset is assumed. For a project at
-    # this scale that is unlikely to bind in most years, but it means tax
-    # could be modestly understated in an unusually large single profit
-    # year following unusually large losses.
-    loss_carryforward_levered = 0.0
-    loss_carryforward_unlevered = 0.0
+    # Loss carry-forward pools, one per tax view: levered (the company's
+    # actual tax, after interest, with the grant's tax effect), unlevered
+    # pre-grant and unlevered post-grant. Pools are kroner amounts, so they
+    # are kept in real terms and eroded by inflation each year.
+    # SIMPLIFICATION: the Danish 60% loss-offset limit above ~9.1m DKK is not
+    # modelled (full offset assumed).
+    class _Pool:
+        def __init__(self):
+            self.loss = 0.0
+
+        def tax(self, taxable: float) -> float:
+            self.loss /= (1.0 + inflation)
+            if taxable > 0.0:
+                use = min(self.loss, taxable)
+                self.loss -= use
+                return (taxable - use) * tax_rate
+            self.loss += -taxable
+            return 0.0
+
+    pool_levered, pool_pre, pool_post = _Pool(), _Pool(), _Pool()
 
     periods: List[Period] = []
 
@@ -310,27 +409,31 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
         interest=d0.interest,
         unlevered_cash_flow_pre_grant=-budget.total,
         unlevered_cash_flow_post_grant=-budget.total + grant_cash_0,
+        deflator=1.0,
     )
     p0.opening_cash = 0.0
     p0.closing_cash = (
         p0.opening_cash - p0.capex + p0.equity_cash_movement + p0.debt_drawdown
         + p0.grant_cash_receipt - p0.total_debt_service
     )
-    # No operations in the investment period, so no operating cash generation;
-    # total_debt_service is 0 by construction (see debt.py), so DSCR is
-    # correctly "not applicable" here via the same >0 check used elsewhere.
     p0.cfads = 0.0
     p0.dscr = (p0.cfads / p0.total_debt_service) if p0.total_debt_service > 0 else None
     periods.append(p0)
 
     prev_closing_cash = p0.closing_cash
+    # A taxable grant received in period 0 (no tax computed there) is taxed in period 1.
+    pending_grant_income_nominal = grant_cash_0 if grant_tax == "taxable" else 0.0
+    cumulative_wc_change = 0.0
+    sculpt_balance = debt_schedule[0].closing_debt  # nominal
 
     for n in range(1, horizon + 1):
         operating_index = n - commissioning_delay_years  # 1-based once operating
-        is_operating = operating_index >= 1
+        in_life = n <= disposal_period
+        is_operating = operating_index >= 1 and in_life
         contract_active = is_operating and operating_index <= contract_years
+        defl = deflator(n)
 
-        d = debt_schedule[n]
+        d = debt_schedule[n]  # nominal
         if sculpted:
             _open = sculpt_balance
             _int = _open * loan_rate if n <= tenor_years else 0.0
@@ -368,9 +471,6 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
                     zero_fee_on_negative_savings=bool(inputs.require("zero_fee_on_negative_savings")),
                 )
 
-            # Customer's real saving uses the ACTUAL gas price; the provider's fee
-            # uses the CONTRACT baseline price (baseline_price_basis). Identical
-            # unless the deal locks or splits the price (added 2026-10-01).
             savings_result = _savings_at(fuel_price)
             if abs(contract_price - fuel_price) > 1e-9:
                 fee = _savings_at(contract_price).provider_revenue
@@ -383,48 +483,62 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
             inputs.require("provider_paid_maintenance_cost")
             + inputs.require("provider_paid_insurance_cost")
             + inputs.require("provider_paid_repair_reserve_cost")
-        ) if contract_active else 0.0
+        ) * opex_factor if contract_active else 0.0
 
         payroll_n = payroll_base * (1.0 + payroll_esc) ** (operating_index - 1) if contract_active else 0.0
-        ebitda = revenue - provider_opex - corporate_overhead - payroll_n
+        overhead_n = corporate_overhead if in_life else 0.0
+        ebitda = revenue - provider_opex - overhead_n - payroll_n
 
-        dep_index = operating_index  # depreciation starts when operating begins, regardless of contract
-        if depreciation_method == "straight_line":
-            depreciation = annual_depreciation if (is_operating and dep_index <= depreciation_years) else 0.0
-        else:  # declining_balance -- book value shrinks each year; final settlement at n == horizon
-            if is_operating and book_value_remaining > 0:
-                depreciation = book_value_remaining if n == horizon else book_value_remaining * declining_rate
-                book_value_remaining -= depreciation
-            else:
-                depreciation = 0.0
+        # Disposal at the end of the contract (real kroner).
+        is_disposal = n == disposal_period
+        residual_n = residual_value_real if is_disposal else 0.0
+        wc_release_n = (wc_release_nominal * defl + cumulative_wc_change) if (is_disposal and release_wc) else 0.0
 
-        taxable_profit = ebitda - depreciation - d.interest
-        if taxable_profit > 0.0:
-            levered_offset = min(loss_carryforward_levered, taxable_profit)
-            loss_carryforward_levered -= levered_offset
-            tax = (taxable_profit - levered_offset) * tax_rate
-        else:
-            loss_carryforward_levered += -taxable_profit
-            tax = 0.0
+        # Depreciation, real: nominal allowance x deflator. At disposal the
+        # remaining book value is deducted against the (taxable) proceeds.
+        def _dep_real(dep, book_left):
+            x = dep[n]
+            if is_disposal:
+                x += book_left
+            return x * defl
+
+        depreciation = _dep_real(dep_net, book_left_net)        # the company's books
+        depreciation_pre = _dep_real(dep_gross, book_left_gross)
+
+        # Grant income, real, when taxable.
+        grant_cash_n = grant_cash_in(n, operating_index)
+        grant_cash_n_real = grant_cash_n * defl
+        grant_income_real = 0.0
+        if grant_tax == "taxable":
+            grant_income_real = (grant_cash_n + pending_grant_income_nominal) * defl
+            pending_grant_income_nominal = 0.0
+
+        # Interest, real (nominal schedule x deflator).
+        interest_real = d.interest * defl
+
+        taxable_profit = ebitda + residual_n - depreciation - interest_real + grant_income_real
+        tax = pool_levered.tax(taxable_profit)
         net_income = taxable_profit - tax
 
-        unlevered_taxable_profit = ebitda - depreciation
-        if unlevered_taxable_profit > 0.0:
-            unlevered_offset = min(loss_carryforward_unlevered, unlevered_taxable_profit)
-            loss_carryforward_unlevered -= unlevered_offset
-            unlevered_tax = (unlevered_taxable_profit - unlevered_offset) * tax_rate
-        else:
-            loss_carryforward_unlevered += -unlevered_taxable_profit
-            unlevered_tax = 0.0
-        capex_replacement = 0.0  # no major-replacement schedule modelled in this scaffold
-        wc_change_period = wc_change if is_operating else 0.0
-        unlevered_cf_pre_grant = ebitda - unlevered_tax - capex_replacement - wc_change_period
+        unlevered_taxable_profit = ebitda + residual_n - depreciation_pre
+        unlevered_tax = pool_pre.tax(unlevered_taxable_profit)
+        unlevered_taxable_post = ebitda + residual_n - depreciation + grant_income_real
+        unlevered_tax_post = pool_post.tax(unlevered_taxable_post)
 
-        grant_cash_n = grant_cash_in(n, operating_index)
-        unlevered_cf_post_grant = unlevered_cf_pre_grant + grant_cash_n
+        capex_replacement = 0.0  # no major-replacement schedule modelled in this scaffold
+        wc_change_period = wc_change if (is_operating and contract_active) else 0.0
+        cumulative_wc_change += wc_change_period
+        unlevered_cf_pre_grant = ebitda - unlevered_tax - capex_replacement - wc_change_period \
+            + residual_n + wc_release_n
+        unlevered_cf_post_grant = ebitda - unlevered_tax_post - capex_replacement - wc_change_period \
+            + residual_n + wc_release_n + grant_cash_n_real
+
+        # CFADS includes the disposal proceeds and the released working capital
+        # in the disposal year: the tax on the sale is in `tax`, so leaving the
+        # proceeds out would show a false dip in DSCR that year.
+        cfads = ebitda - tax - capex_replacement - wc_change_period + residual_n + wc_release_n
 
         if sculpted:
-            _cfads_pre = ebitda - tax - capex_replacement - wc_change_period
             _open, _int = d.opening_debt, d.interest
             if _open <= 0 or n > tenor_years:
                 _prin = 0.0
@@ -432,31 +546,32 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
                 _prin = -_int  # capitalise interest during commissioning
             elif n == tenor_years:
                 _prin = _open  # clear any remaining balance at maturity
-                if _cfads_pre / (_prin + _int) < sculpt_target:
+                if cfads / ((_prin + _int) * defl) < sculpt_target:
                     warnings.append(
                         f"Sculpted loan: final-year (period {n}) repayment of "
                         f"{_prin:,.0f} DKK pushes DSCR below the {sculpt_target:.2f}x target."
                     )
             else:
-                _prin = min(max(_cfads_pre / sculpt_target - _int, 0.0), _open)
+                # sculpt in real terms: real debt service = real CFADS / target
+                _prin = min(max(cfads / sculpt_target / defl - _int, 0.0), _open)
             d = DebtPeriod(period=n, opening_debt=_open, drawdown=0.0, interest=_int,
                            principal_repayment=_prin, closing_debt=_open - _prin)
             sculpt_balance = d.closing_debt
 
-        cfo = net_income + depreciation - wc_change_period
-        financing = -d.principal_repayment + d.drawdown + grant_cash_n
+        principal_real = d.principal_repayment * defl
+        debt_service_real = d.total_debt_service * defl
+
+        cfo = net_income + depreciation - wc_change_period + wc_release_n
+        financing = -principal_real + d.drawdown * defl + grant_cash_n_real
         investing = -capex_replacement
         closing_cash = prev_closing_cash + cfo + financing + investing
 
-        cfads = ebitda - tax - capex_replacement - wc_change_period
-        # DSCR is only a meaningful covenant test once the project is actually
-        # operating (past commissioning_delay_months) -- during that delay
-        # there is no revenue by construction, so a covenant test against
-        # already-running debt service (interest, and principal unless a
-        # grace period is set) produces a wildly negative, meaningless ratio,
-        # not a real signal about project health. Reported as N/A instead,
-        # same as period 0 and periods past the loan tenor.
-        dscr = (cfads / d.total_debt_service) if (d.total_debt_service > 0 and is_operating) else None
+        # DSCR (changed 2026-12-14): computed for EVERY period with debt
+        # service, including the commissioning year(s) before revenue -- that
+        # ratio is negative or low by construction and is reported as it is.
+        # The covenant test (min_dscr, covenant breaches) still looks only at
+        # operating periods; min_dscr_all / avg_dscr include commissioning.
+        dscr = (cfads / debt_service_real) if debt_service_real > 1e-9 else None
 
         p = Period(
             period=n, is_investment_period=False, is_operating=is_operating, contract_active=contract_active,
@@ -471,43 +586,55 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
             customer_net_saving=(savings_result.customer_net_saving if savings_result else None),
             provider_service_revenue=revenue,
             provider_paid_operating_costs=provider_opex,
-            corporate_overhead=corporate_overhead,
+            corporate_overhead=overhead_n,
             payroll=payroll_n,
             ebitda=ebitda,
             depreciation=depreciation,
-            interest=d.interest,
+            interest=interest_real,
             taxable_profit=taxable_profit,
             tax=tax,
             net_income=net_income,
             unlevered_taxable_profit=unlevered_taxable_profit,
             unlevered_tax=unlevered_tax,
+            unlevered_tax_post_grant=unlevered_tax_post,
             unlevered_cash_flow_pre_grant=unlevered_cf_pre_grant,
             unlevered_cash_flow_post_grant=unlevered_cf_post_grant,
             capex=capex_replacement,
             working_capital_change=wc_change_period,
-            grant_cash_receipt=grant_cash_n,
+            working_capital_release=wc_release_n,
+            residual_value=residual_n,
+            grant_cash_receipt=grant_cash_n_real,
             equity_cash_movement=0.0,
             debt_opening=d.opening_debt, debt_drawdown=d.drawdown, debt_interest=d.interest,
             debt_principal_repayment=d.principal_repayment, debt_closing=d.closing_debt,
-            total_debt_service=d.total_debt_service,
+            total_debt_service=debt_service_real,
+            debt_principal_repayment_real=principal_real,
             opening_cash=prev_closing_cash,
             closing_cash=closing_cash,
             cfads=cfads,
             dscr=dscr,
+            deflator=defl,
         )
         periods.append(p)
         prev_closing_cash = closing_cash
 
-    if depreciation_method == "declining_balance" and book_value_remaining > 1.0:
+    if last_contract_period > horizon:
         warnings.append(
-            f"Declining-balance depreciation left {book_value_remaining:,.0f} DKK of "
-            f"un-depreciated book value at the end of the projection -- the final-period "
-            f"settlement only fires while the asset is still operating at n == horizon. "
-            f"Check commissioning_delay_months / analysis_horizon_years."
-        )
+            f"The contract runs to period {last_contract_period}, beyond the horizon ({horizon}): the "
+            f"asset is valued at the end of the horizon instead.")
 
     # ---- Summary metrics ---------------------------------------------------
-    discount_rate = discount_rate_override if discount_rate_override is not None else inputs.require("discount_rate_project")
+    # The cash flows are real, so they are discounted at a REAL rate. The
+    # discount-rate input is read in the basis given by discount_rate_basis
+    # ("nominal" by default, like a quoted WACC or bank rate) and converted
+    # with the Fisher relation (1 + r_real) = (1 + r_nominal) / (1 + inflation).
+    discount_rate_input = discount_rate_override if discount_rate_override is not None \
+        else inputs.require("discount_rate_project")
+    discount_basis = str(_opt(inputs, "discount_rate_basis", "real") or "real")
+    if discount_basis not in ("nominal", "real"):
+        raise NotImplementedError(f"discount_rate_basis={discount_basis!r} -- supported: 'nominal', 'real'.")
+    discount_rate = fisher_real(discount_rate_input, inflation) if discount_basis == "nominal" \
+        else discount_rate_input
 
     pre_grant_flows = [p.unlevered_cash_flow_pre_grant for p in periods]
     post_grant_flows = [p.unlevered_cash_flow_post_grant for p in periods]
@@ -525,20 +652,33 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
     )
 
     cfads_series = [p.cfads for p in periods]
-    # Same not-yet-operating exclusion as the per-period dscr field above,
-    # applied here so the summary min_dscr doesn't get dominated by a
-    # pre-revenue commissioning-delay period either -- zero out debt service
-    # for non-operating periods so compute_dscr's own `ds > 0` check treats
-    # them as not applicable, while keeping list length/index aligned with
-    # `periods` (index i == period i) for min_dscr_period to stay correct.
+    # Covenant view (min_dscr, whole_period_dscr): operating periods only --
+    # zero out debt service for non-operating periods so compute_dscr treats
+    # them as not applicable, keeping index i == period i.
     debt_service_series = [
         p.total_debt_service if p.is_operating else 0.0 for p in periods
     ]
     dscr_result = metrics.compute_dscr(cfads_series, debt_service_series)
+    # Full view (added 2026-12-14): every period with debt service, including
+    # the commissioning year(s), plus the plain average of the yearly ratios.
+    dscr_all = metrics.compute_dscr(cfads_series, [p.total_debt_service for p in periods])
+    yearly_all = [v for v in dscr_all.per_period if v is not None]
+    yearly_operating = [v for v in dscr_result.per_period if v is not None]
+    avg_dscr = sum(yearly_all) / len(yearly_all) if yearly_all else None
+    avg_dscr_operating = sum(yearly_operating) / len(yearly_operating) if yearly_operating else None
+    commissioning_ds = [p for p in periods if not p.is_operating and p.total_debt_service > 1e-9
+                        and not p.is_investment_period]
+    if commissioning_ds:
+        worst = min(commissioning_ds, key=lambda p: p.dscr)
+        warnings.append(
+            f"Debt service of {sum(p.total_debt_service for p in commissioning_ds):,.0f} DKK is paid "
+            f"before any revenue, in period(s) {[p.period for p in commissioning_ds]}: DSCR there is "
+            f"{worst.dscr:.2f}x. It counts in the minimum and average DSCR including commissioning, "
+            f"not in the lender's operating-year test.")
 
     covenant = inputs.value("dscr_covenant")
     breach_periods = [p.period for p in periods
-                      if covenant is not None and p.dscr is not None and p.dscr < covenant]
+                      if covenant is not None and p.is_operating and p.dscr is not None and p.dscr < covenant]
     if breach_periods:
         warnings.append(
             f"DSCR below the {covenant:.2f}x covenant in period(s) {breach_periods}."
@@ -546,6 +686,10 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
 
     closing_cash_series = [(p.period, p.closing_cash) for p in periods]
     min_period, min_cash = min(closing_cash_series, key=lambda pc: pc[1])
+    if min_cash < -1.0:
+        warnings.append(
+            f"Cash balance goes negative: {min_cash:,.0f} DKK in period {min_period}. The model does "
+            f"not fund this automatically -- it needs more equity, a grace period or a reserve.")
     return ProjectionResult(
         periods=periods, energy=energy, budget=budget, grant=grant, funding=funding,
         project_npv_pre_grant=project_npv_pre_grant, project_npv_post_grant=project_npv_post_grant,
@@ -557,4 +701,37 @@ def run_projection(inputs: InputSet, discount_rate_override: Optional[float] = N
         min_cash_balance=min_cash, min_cash_balance_period=min_period,
         dscr_covenant=covenant, covenant_breach_periods=breach_periods,
         warnings=warnings, errors=[], missing_inputs=[],
+        min_dscr_all=dscr_all.minimum, min_dscr_all_period=dscr_all.minimum_period,
+        avg_dscr=avg_dscr, avg_dscr_operating=avg_dscr_operating,
+        price_basis="real", inflation_rate=inflation,
+        discount_rate_used=discount_rate, discount_rate_basis=discount_basis,
+        loan_rate_nominal=float(inputs.require("loan_interest_rate")),
+        loan_rate_real=fisher_real(float(inputs.require("loan_interest_rate")), inflation),
+        grant_tax_treatment=grant_tax,
+        residual_value=residual_value_real, working_capital_release=sum(p.working_capital_release for p in periods),
+        disposal_period=disposal_period,
+        project_irr_post_grant_nominal=(None if project_irr_post_grant.value is None
+                                        else (1 + project_irr_post_grant.value) * (1 + inflation) - 1),
     )
+
+
+def fisher_real(nominal_rate: float, inflation: float) -> float:
+    """Fisher relation: (1 + real) = (1 + nominal) / (1 + inflation)."""
+    return (1.0 + nominal_rate) / (1.0 + inflation) - 1.0
+
+
+def real_discount_rate(inputs: InputSet, rate: Optional[float] = None) -> float:
+    """The discount rate the engine actually uses: real, matching the real
+    cash flows and the real IRRs. Compare IRRs with this, not with the raw
+    discount_rate_project input (which is nominal by default)."""
+    r = float(inputs.require("discount_rate_project") if rate is None else rate)
+    basis = _opt(inputs, "discount_rate_basis", "real")
+    return fisher_real(r, float(_opt(inputs, "inflation_rate", 0.0))) if basis == "nominal" else r
+
+
+def _opt(inputs: InputSet, input_id: str, default):
+    """Value of an optional input; `default` when the InputSet lacks it or it is None."""
+    if input_id not in inputs:
+        return default
+    v = inputs.value(input_id)
+    return default if v is None else v

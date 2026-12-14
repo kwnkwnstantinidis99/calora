@@ -7,7 +7,10 @@ from heatpump_model.metrics import npv
 
 
 def _inputs(**ov):
-    base = build_default_inputs().with_overrides({"corporate_overhead": 100_000.0, "grant_expected": 1})
+    # inflation 0: the grant is a fixed kroner amount, so with inflation its
+    # later tranches are worth less in real terms (tested separately below).
+    base = build_default_inputs().with_overrides({"corporate_overhead": 100_000.0, "grant_expected": 1,
+                                                 "inflation_rate": 0.0, "grant_tax_treatment": "exempt"})
     return base.with_overrides(ov)
 
 
@@ -48,3 +51,11 @@ def test_tranches_beyond_horizon_are_flagged():
 def test_no_grant_expected_means_no_tranches():
     r = run_projection(_inputs(grant_expected=0, grant_upfront_share=0.4))
     assert sum(p.grant_cash_receipt for p in r.periods) == 0
+
+
+def test_later_tranches_lose_real_value_with_inflation():
+    r = run_projection(_inputs(inflation_rate=0.02, grant_upfront_share=0.4, grant_balance_payment_years=3))
+    g = r.grant.expected_cash
+    first_op = next(p.period for p in r.periods if p.is_operating)
+    assert r.periods[0].grant_cash_receipt == pytest.approx(0.4 * g)
+    assert r.periods[first_op].grant_cash_receipt == pytest.approx(0.6 * g / 3 / 1.02 ** first_op)

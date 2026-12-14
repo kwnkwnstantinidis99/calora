@@ -138,25 +138,31 @@ def test_whole_period_dscr_is_aggregate_not_a_per_year_average():
     assert result.whole_period_dscr != pytest.approx(naive_average, rel=1e-6)
 
 
-def test_dscr_not_applicable_during_commissioning_delay():
-    """A commissioning delay means no revenue yet, but debt service (interest,
-    and principal unless a grace period is set) still runs from drawdown --
-    DSCR during that window is not a meaningful covenant test and must be
-    reported as N/A, not a wildly negative number, even though total_debt_service
-    is genuinely > 0 there."""
+def test_commissioning_year_dscr_is_reported_but_not_covenant_tested():
+    """Changed 2026-12-14: debt service paid during commissioning (before any
+    revenue) now gets a DSCR like any other year -- negative or low by
+    construction -- and enters min_dscr_all and avg_dscr. The covenant view
+    (min_dscr, covenant breaches) still covers operating years only."""
     inputs = build_example_inputs().with_overrides({"commissioning_delay_months": 12})
     result = run_projection(inputs)
     delay_period = result.periods[1]
     assert delay_period.is_operating is False
-    assert delay_period.total_debt_service > 0  # debt service is genuinely being paid
-    assert delay_period.dscr is None  # ...but DSCR is correctly N/A, not a bad ratio
-    # the summary metric must not be dragged down by that period either
-    assert result.min_dscr_period != 1
-    assert result.min_dscr > 0
+    assert delay_period.total_debt_service > 0
+    assert delay_period.dscr is not None and delay_period.dscr < 1.0
+    assert result.min_dscr_all == pytest.approx(delay_period.dscr)
+    assert result.min_dscr_all_period == 1
+    # covenant view unchanged: commissioning year excluded
+    assert result.min_dscr_period != 1 and result.min_dscr > 0
+    assert 1 not in result.covenant_breach_periods
+    yearly = [p.dscr for p in result.periods if p.dscr is not None]
+    assert result.avg_dscr == pytest.approx(sum(yearly) / len(yearly))
+    assert result.avg_dscr < result.avg_dscr_operating
+    assert any("before any revenue" in w for w in result.warnings)
 
 
-def test_declining_balance_depreciation_shrinks_and_fully_clears_at_horizon_end():
-    base = build_example_inputs()
+def test_declining_balance_depreciation_shrinks_and_fully_clears_at_disposal():
+    # Nominal mechanics: no inflation, grant not deducted from the base.
+    base = build_example_inputs().with_overrides({"inflation_rate": 0.0, "grant_tax_treatment": "exempt"})
     depreciable_base = (
         base.require("capex_equipment") + base.require("capex_installation_integration")
         + base.require("capex_one_time_project_costs")
@@ -176,7 +182,7 @@ def test_declining_balance_depreciation_shrinks_and_fully_clears_at_horizon_end(
 
 
 def test_straight_line_depreciation_still_works_when_selected():
-    base = build_example_inputs()
+    base = build_example_inputs().with_overrides({"inflation_rate": 0.0, "grant_tax_treatment": "exempt"})
     stressed = base.with_overrides({
         "depreciation_method": "straight_line",
         "depreciation_years": 10,

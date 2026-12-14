@@ -65,6 +65,14 @@ python -m webapp.cli create-user --email you@example.com --name "Your Name" --ro
 
 Run the tests with `python -m pytest tests webapp/tests -q`.
 
+## Model basis and conventions
+
+- **Real terms.** Every amount is in real period-0 kroner. Prices, costs and escalations are entered in real terms. The loan, tax depreciation, loss carry-forwards, the grant and the funded working capital are fixed in kroner, so the engine deflates them by `1/(1+inflation_rate)^n` (default inflation 2%, the Nationalbank/ECB target). The loan is quoted at its nominal rate. Its deflated payments cost exactly the Fisher real rate `(1+i)/(1+inflation)-1`. The discount rate is entered nominal by default (`discount_rate_basis`) and converted with Fisher. IRRs are real, and the result also gives the nominal equivalent. Setting `inflation_rate = 0` reproduces the old numbers.
+- **Grant tax** (`grant_tax_treatment`). By default (`reduce_base`) the grant reduces the tax depreciation base. With `taxable`, it is income in the year it is received instead. With `exempt`, neither applies, which was the old behaviour and counts the benefit twice.
+- **DSCR.** Every year with debt service gets a DSCR, including the commissioning year before any revenue. That year is negative or low. `min_dscr_all` and `avg_dscr` include it. `min_dscr` (the covenant test) and the covenant breaches look at operating years only. `avg_dscr_operating` is the operating-years average.
+- **End of contract.** When the contract ends, the plant is sold or handed over at its residual value (`residual_value_method = linear_life`). That value is core CAPEX × remaining share of a 20-year technical life × `residual_value_capture` (default 50%). The sale is taxed against the remaining tax book value. The funded working capital and liquidity reserve are released, overhead stops, and nothing happens after that year.
+- **Monte Carlo.** It varies electricity price, gas price, CAPEX, COP, full-load hours, grant rate, O&M (`opex_uncertainty_factor`), the loan interest rate and inflation. A variable is on whenever its input carries a low/high range. Electricity and gas are drawn with a 0.6 correlation by default. All other inputs stay at their values.
+
 ## Licence
 
 Copyright © 2026 Konstantinos Konstantinidis. All rights reserved. The code is public for viewing only; see [LICENSE](LICENSE). Bundled third-party files (Chart.js, jsPDF) keep their own MIT licences under `webapp/static/vendor/`.

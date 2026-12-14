@@ -372,7 +372,9 @@ def test_no_grant_grid(app):
     rows = {(x["contract_years"], x["tenor_years"], x["tier1_years"]): x for x in body["rows"]}
     assert (10, 15, 5) not in rows and body["skipped_longer_tenor"] == 1   # tenor > contract skipped
     base = rows[(10, 10, 5)]
-    assert base["irr"] == pytest.approx(0.040, abs=0.002)                  # the 0% grant case
+    # the 0% grant case; real IRR since 2026-12-14 (was 4.0% nominal-basis before the
+    # real-terms, residual-value and end-of-contract changes)
+    assert base["irr"] == pytest.approx(0.0587, abs=0.002)
     assert rows[(15, 15, 9)]["remaining_need"] < rows[(10, 10, 5)]["remaining_need"]
     assert rows[(15, 15, 9)]["irr"] > base["irr"]
     for x in body["rows"]:
@@ -594,14 +596,16 @@ MC_VARS = [{"key": "cop", "enabled": True, "low": 2.8, "high": 4.2},
            {"key": "gas_price", "enabled": True, "low": 500, "high": 700, "source": "illustrative ±15%"}]
 
 
-def test_monte_carlo_defaults_leave_blank_ranges_off(app):
+def test_monte_carlo_defaults_switch_on_every_variable_with_a_range(app):
     c = _client(app, VIEWER)
     # Large case pinned: its CAPEX range (25.2-30.8 mDKK) does not contain the small case's 11.5 mDKK.
     d = c.post("/api/monte-carlo/defaults", json={"overrides": dict(ms.LARGE_CASE_OVERRIDES)}, headers=H).json()
     by = {v["key"]: v for v in d["variables"]}
-    assert by["cop"]["enabled"] and by["capex"]["enabled"]
-    for k in ("electricity_price", "gas_price", "useful_heat", "grant"):
-        assert not by[k]["enabled"] and by[k]["low"] is None
+    # Since 2026-12-14 prices, hours, O&M, interest and inflation carry default ranges, so
+    # they are on; the grant still has no range and stays off.
+    for k in ("cop", "capex", "electricity_price", "gas_price", "useful_heat", "opex", "interest_rate", "inflation"):
+        assert by[k]["enabled"], k
+    assert not by["grant"]["enabled"] and by["grant"]["low"] is None
     assert "energy_sale_price" in d["not_implemented"]
 
 
@@ -661,7 +665,9 @@ def test_monte_carlo_for_a_saved_scenario_is_stored_with_it(app):
     ({"n_runs": 100, "variables": [{"key": "gas_price", "enabled": True}]}, "gas_price"),
     ({"n_runs": 100, "variables": [{"key": "energy_sale_price", "enabled": True, "low": 1, "high": 2}]},
      "energy_sale_price"),
-    ({"n_runs": 100, "variables": [{"key": "cop", "enabled": False}, {"key": "capex", "enabled": False}]},
+    ({"n_runs": 100, "variables": [{"key": k, "enabled": False} for k in
+                                   ("cop", "capex", "electricity_price", "gas_price", "useful_heat",
+                                    "opex", "interest_rate", "inflation")]},
      "variables"),
 ])
 def test_monte_carlo_validation(app, body, field):

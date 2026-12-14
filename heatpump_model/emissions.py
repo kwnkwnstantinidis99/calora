@@ -65,7 +65,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from . import metrics
-from .engine import ProjectionResult
+from .engine import ProjectionResult, real_discount_rate
 from .fuel_price import gas_price, net_co2_tax_per_mwh_fuel, uses_price_path  # noqa: F401 (re-exported)
 from .schema import InputSet
 
@@ -149,7 +149,7 @@ def compute_emissions(inputs: InputSet, projection: ProjectionResult,
     tax25 = float(inputs.require("co2_tax_net_2025"))
     tax30 = float(inputs.require("co2_tax_net_2030"))
     rate = (discount_rate_override if discount_rate_override is not None
-            else inputs.require("discount_rate_project"))
+            else real_discount_rate(inputs))
 
     basis = ("flat override (e.g. market-based residual mix)" if override is not None
              else "location-based, Energistyrelsen 2024-2035 projection")

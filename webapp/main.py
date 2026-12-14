@@ -105,7 +105,7 @@ class MonteCarloBody(MonteCarloDefaultsBody):
     n_runs: int = 10_000
     seed: Optional[int] = None
     variables: Optional[List[MonteCarloVariable]] = None
-    price_correlation: float = Field(default=0.0, ge=-0.99, le=0.99)
+    price_correlation: float = Field(default=0.6, ge=-0.99, le=0.99)
 
 
 class MarketRefreshBody(BaseModel):

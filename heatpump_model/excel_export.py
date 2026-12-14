@@ -71,7 +71,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 
 from . import sensitivity as sens
-from .engine import ProjectionResult, run_projection
+from .engine import ProjectionResult, real_discount_rate, run_projection
 from .emissions import compute_emissions
 from .fuel_price import ENS_GAS_PRICE_KR_PER_GJ, PRICE_REFERENCE_YEAR
 from .funding_gap import close_gap_with_grant, close_gap_with_loan
@@ -427,15 +427,18 @@ _CASHFLOW_ROWS = [
     ("Tax", "tax", False),
     ("Net income", "net_income", True),
     ("Working-capital change", "working_capital_change", False),
+    ("Working capital + reserve released", "working_capital_release", False),
+    ("Residual value at contract end", "residual_value", False),
     ("Capex (major replacements)", "capex", False),
     ("Grant cash receipt", "grant_cash_receipt", False),
     ("Equity cash movement", "equity_cash_movement", False),
-    ("Debt: opening balance", "debt_opening", False),
-    ("Debt: drawdown", "debt_drawdown", False),
-    ("Debt: interest", "debt_interest", False),
-    ("Debt: principal repayment", "debt_principal_repayment", False),
-    ("Debt: closing balance", "debt_closing", False),
-    ("Total debt service", "total_debt_service", True),
+    ("Debt: opening balance (nominal)", "debt_opening", False),
+    ("Debt: drawdown (nominal)", "debt_drawdown", False),
+    ("Debt: interest (nominal)", "debt_interest", False),
+    ("Debt: principal repayment (nominal)", "debt_principal_repayment", False),
+    ("Debt: closing balance (nominal)", "debt_closing", False),
+    ("Debt: principal repayment (real)", "debt_principal_repayment_real", False),
+    ("Total debt service (real)", "total_debt_service", True),
     ("Opening cash", "opening_cash", False),
     ("Closing cash", "closing_cash", True),
     ("CFADS", "cfads", True),
@@ -842,13 +845,31 @@ def _write_summary_sheet(wb: Workbook, result: Optional[ProjectionResult], input
     kv("Equity IRR", result.equity_irr.value, "0.00%", result.equity_irr.explanation)
     row += 1
 
+    ws.cell(row=row, column=1, value="Basis").font = Font(bold=True)
+    row += 1
+    kv("All amounts are REAL (period-0 kroner); inflation", result.inflation_rate, "0.00%",
+       "Nominal items (loan, tax depreciation, grant, funded working capital) are deflated by 1/(1+inflation)^n")
+    kv("Discount rate used (real)", result.discount_rate_used, "0.00%",
+       f"input basis: {result.discount_rate_basis}; Fisher: (1+nominal)/(1+inflation)-1")
+    kv("Loan rate: nominal / real (Fisher)", result.loan_rate_real, "0.00%",
+       f"nominal {result.loan_rate_nominal:.2%}" if result.loan_rate_nominal is not None else "")
+    kv("Project IRR post-grant, nominal equivalent", result.project_irr_post_grant_nominal, "0.00%")
+    kv("Grant tax treatment", result.grant_tax_treatment, "@")
+    kv("Residual value at contract end (real DKK)", result.residual_value, "#,##0",
+       f"Period {result.disposal_period}")
+    row += 1
+
     ws.cell(row=row, column=1, value="Debt service and cash").font = Font(bold=True)
     row += 1
     kv("Whole-period DSCR (cash-weighted)", result.whole_period_dscr, "0.00",
        "sum(CFADS) / sum(total debt service) across periods with debt service -- one "
        "aggregate figure for the whole facility, not an average of yearly ratios")
-    kv("Minimum DSCR (worst single year)", result.min_dscr, "0.00",
+    kv("Minimum DSCR (worst operating year, covenant test)", result.min_dscr, "0.00",
        f"Period {result.min_dscr_period}" if result.min_dscr_period is not None else result.dscr_explanation)
+    kv("Minimum DSCR incl. commissioning year(s)", result.min_dscr_all, "0.00",
+       f"Period {result.min_dscr_all_period}" if result.min_dscr_all_period is not None else "")
+    kv("Average DSCR incl. commissioning (mean of yearly ratios)", result.avg_dscr, "0.00")
+    kv("Average DSCR, operating years only", result.avg_dscr_operating, "0.00")
     kv("Minimum cash balance (DKK)", result.min_cash_balance, "#,##0",
        f"Period {result.min_cash_balance_period}")
     row += 1
@@ -1478,12 +1499,12 @@ def _write_viability_sheet(wb: Workbook, inputs: InputSet) -> None:
     if probe.errors:
         ws.cell(row=1, column=1, value="Not computed — required inputs are still missing.").font = WARNING_FONT
         return
-    hurdle = inputs.require("discount_rate_project")
+    hurdle = real_discount_rate(inputs)
     covenant = inputs.value("dscr_covenant") or DSCR_COVENANT_REFERENCE
 
     ws.cell(row=1, column=1, value="Is the project viable? — by grant rate").font = Font(bold=True, size=14)
     ws.cell(row=2, column=1, value=(
-        f"Two tests, both must pass. Investor test: project IRR post-grant >= hurdle ({hurdle:.0%}, = discount "
+        f"Two tests, both must pass. Investor test: project IRR post-grant (real) >= hurdle ({hurdle:.1%} real, = discount "
         f"rate, i.e. NPV > 0). Bank test: every operating year's DSCR >= covenant ({covenant:.2f}x). Loan re-sized "
         f"per scenario to close the funding gap. Sculpted: configured target, lowered to 1.35x/1.30x only if needed."
     )).font = NOTE_FONT

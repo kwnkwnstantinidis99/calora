@@ -90,8 +90,9 @@ def test_default_specs_never_invent_ranges(base):
             assert s.source != "no range supplied"
         else:
             assert s.low is None and s.high is None
-    # the only Inputs with low/high today
-    assert specs["cop"].enabled and specs["capex"].enabled
+    # Inputs with low/high today (prices, hours, O&M, interest, inflation added 2026-12-14)
+    for k in ("cop", "capex", "electricity_price", "gas_price", "useful_heat", "opex", "interest_rate", "inflation"):
+        assert specs[k].enabled, k
 
 
 def test_energy_sale_price_documented_as_not_implemented():

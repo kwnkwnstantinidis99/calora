@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from heatpump_model.default_inputs import build_default_inputs
 from heatpump_model.emissions import compute_emissions
 from heatpump_model.fuel_price import contract_gas_price, gas_price, uses_price_path
-from heatpump_model.engine import ProjectionResult, run_projection
+from heatpump_model.engine import ProjectionResult, real_discount_rate, run_projection
 from heatpump_model.funding_gap import close_gap_with_loan, max_loan_at_dscr
 from heatpump_model import investment_case as ic
 from heatpump_model.schema import InputSet
@@ -148,6 +148,15 @@ SPECS: Dict[str, Spec] = {
     "depreciation_declining_rate": _pct(0.01, 1, 0.01),
     "discount_rate_project": _pct(0, 0.5, 0.0025),
     "analysis_horizon_years": Spec("int", 1, 40, 1),
+    # Real terms, grant tax, end of contract (added 2026-12-14)
+    "inflation_rate": _pct(-0.02, 0.15, 0.0025),
+    "discount_rate_basis": Spec("enum", options=("nominal", "real")),
+    "grant_tax_treatment": Spec("enum", options=("reduce_base", "taxable", "exempt")),
+    "residual_value_method": Spec("enum", options=("linear_life", "none")),
+    "technical_lifetime_years": Spec("int", 5, 50, 1),
+    "residual_value_capture": _pct(0, 1, 0.05),
+    "release_working_capital_at_end": Spec("bool"),
+    "opex_uncertainty_factor": Spec("number", 0, 5, 0.05),
     # Emissions (CO2) -- feed emissions.py only, never the financial result
     "period0_calendar_year": Spec("int", 2024, 2060, 1),
     "baseline_fuel_emission_factor": Spec("number", 0, 1, 0.0001),
@@ -425,7 +434,7 @@ def serialize(result: ProjectionResult, inputs: InputSet) -> Dict[str, Any]:
             **_gas_breakdown(inputs, p, delay_years),
         })
 
-    hurdle = inputs.require("discount_rate_project")
+    hurdle = real_discount_rate(inputs)
     irr = result.project_irr_post_grant.value
     investor_pass = irr is not None and irr >= hurdle and (result.project_npv_post_grant or 0) > 0
     bank_pass = not result.covenant_breach_periods and result.min_dscr is not None
@@ -446,6 +455,15 @@ def serialize(result: ProjectionResult, inputs: InputSet) -> Dict[str, Any]:
             "irr_note": result.project_irr_post_grant.explanation,
             "min_dscr": _num(result.min_dscr), "min_dscr_period": result.min_dscr_period,
             "whole_period_dscr": _num(result.whole_period_dscr),
+            "min_dscr_all": _num(result.min_dscr_all), "min_dscr_all_period": result.min_dscr_all_period,
+            "avg_dscr": _num(result.avg_dscr), "avg_dscr_operating": _num(result.avg_dscr_operating),
+            "price_basis": result.price_basis, "inflation_rate": _num(result.inflation_rate),
+            "discount_rate_real": _num(result.discount_rate_used),
+            "loan_rate_real": _num(result.loan_rate_real),
+            "irr_post_grant_nominal": _num(result.project_irr_post_grant_nominal),
+            "grant_tax_treatment": result.grant_tax_treatment,
+            "residual_value": _num(result.residual_value),
+            "working_capital_release": _num(result.working_capital_release),
             "dscr_covenant": result.dscr_covenant,
             "covenant_breach_periods": result.covenant_breach_periods,
             "min_cash": result.min_cash_balance, "min_cash_period": result.min_cash_balance_period,
@@ -478,7 +496,7 @@ def serialize(result: ProjectionResult, inputs: InputSet) -> Dict[str, Any]:
 def _investment_case(inputs: InputSet, result: ProjectionResult, periods: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Sources & uses, payback and LCOH -- post-processing of this run only
     (formulas in heatpump_model.investment_case)."""
-    rate = inputs.require("discount_rate_project")
+    rate = real_discount_rate(inputs)
     su = ic.sources_and_uses(result)
     pb = ic.payback(result, rate)
     lc = ic.levelized_cost_of_heat(result, rate)
@@ -834,7 +852,7 @@ def no_grant_grid(overrides: Dict[str, Any], contract_years: Iterable[Any], teno
     delay_years = math.ceil(base.require("commissioning_delay_months") / 12) if base.require("commissioning_delay_months") > 0 else 0
     target = base.require("sculpting_target_dscr")
     covenant = base.require("dscr_covenant")
-    hurdle = base.require("discount_rate_project")
+    hurdle = real_discount_rate(base)
 
     rows = []
     for c, l, t, s in combos:
@@ -996,7 +1014,7 @@ def grant_size_grid(overrides: Dict[str, Any], program: str, rates: Iterable[Any
         raise ValidationError({"grid": f"{len(rates) * len(sizes)} cells; keep it to {GRANT_GRID_MAX_CELLS} or fewer"})
 
     base = build_inputs(overrides)
-    hurdle = base.require("discount_rate_project")
+    hurdle = real_discount_rate(base)
     covenant = base.require("dscr_covenant")
     target = base.require("sculpting_target_dscr")
     delay_m = int(base.require("commissioning_delay_months"))
@@ -1189,7 +1207,7 @@ def break_even(overrides: Dict[str, Any], size_loan_to_gap: bool = True) -> Dict
             row[metric] = {"value": _num(be.value), "status": status, "passing_now": passing,
                            "change": _num(change), "searched_to": other}
         rows.append(row)
-    return {"covenant": cov, "discount_rate": ref.require("discount_rate_project"),
+    return {"covenant": cov, "discount_rate": real_discount_rate(ref),
             "size_loan_to_gap": size_loan_to_gap, "rows": rows, "model_version": model_version()}
 
 
@@ -1238,7 +1256,7 @@ def tornado(overrides: Dict[str, Any], swing: float = 0.15, metric: str = "npv",
     return {
         "metric": metric, "swing": swing,
         "base": None if (base_v is None or not math.isfinite(base_v)) else base_v,
-        "covenant": base.require("dscr_covenant"), "discount_rate": base.require("discount_rate_project"),
+        "covenant": base.require("dscr_covenant"), "discount_rate": real_discount_rate(base),
         "bars": [{"key": b.key, "label": labels[b.key][0], "unit": labels[b.key][1],
                   "current": _current_variable(base, b.key),
                   "low_input": b.low_input, "high_input": b.high_input,
@@ -1254,9 +1272,12 @@ def tornado(overrides: Dict[str, Any], swing: float = 0.15, metric: str = "npv",
 MC_MIN_RUNS, MC_MAX_RUNS = 100, 20_000
 MC_INPUT_FOR = {"electricity_price": "electricity_price", "gas_price": "baseline_fuel_price",
                 "capex": "capex_equipment", "cop": "system_cop",
-                "useful_heat": "equivalent_full_load_hours", "grant": "grant_rate"}
+                "useful_heat": "equivalent_full_load_hours", "grant": "grant_rate",
+                "opex": "opex_uncertainty_factor", "interest_rate": "loan_interest_rate",
+                "inflation": "inflation_rate"}
 MC_BOUNDS = {"electricity_price": (0.0, 10_000.0), "gas_price": (0.0, 10_000.0), "capex": (0.0, 1e9),
-             "cop": (1.0, 8.0), "useful_heat": (0.0, 8760.0), "grant": (0.0, 1.0)}
+             "cop": (1.0, 8.0), "useful_heat": (0.0, 8760.0), "grant": (0.0, 1.0),
+             "opex": (0.0, 5.0), "interest_rate": (0.0, 0.5), "inflation": (-0.05, 0.2)}
 
 
 def monte_carlo_defaults(overrides: Dict[str, Any]) -> Dict[str, Any]:
@@ -1330,7 +1351,7 @@ def monte_carlo_specs(inputs: InputSet, raw: Optional[List[Dict[str, Any]]]):
 
 
 def monte_carlo_request(overrides: Dict[str, Any], variables: Optional[List[Dict[str, Any]]], n_runs: int,
-                        seed: Optional[int], size_loan_to_gap: bool, price_correlation: float = 0.0) -> Dict[str, Any]:
+                        seed: Optional[int], size_loan_to_gap: bool, price_correlation: float = 0.6) -> Dict[str, Any]:
     """Validate a request and return what the job needs plus its cache key."""
     from heatpump_model import monte_carlo as mc
     errors: Dict[str, str] = {}

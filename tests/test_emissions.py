@@ -58,7 +58,7 @@ def test_abatement_cost_is_npv_cost_over_npv_co2():
         r = by_period.get(p.period)
         costs.append(r.extra_cost_vs_baseline if r else 0.0)
         co2.append(r.co2_saved_t if r else 0.0)
-    rate = inputs.require("discount_rate_project")
+    rate = proj.discount_rate_used  # real, like the cash flows
     assert res.abatement_cost_dkk_per_t == pytest.approx(metrics.npv(rate, costs) / metrics.npv(rate, co2))
 
 

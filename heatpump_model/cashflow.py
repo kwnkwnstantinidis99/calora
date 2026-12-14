@@ -2,7 +2,11 @@
 
 One `Period` per row: period 0 is the initial investment period, periods
 1..horizon are annual operating periods. All money fields are DKK, all
-energy fields MWh, at the period's own (possibly escalated) prices.
+energy fields MWh. Money is REAL (period-0 kroner): see engine.py. The
+debt_opening / debt_drawdown / debt_interest / debt_principal_repayment /
+debt_closing columns are the loan's NOMINAL schedule (what the bank
+statement shows); interest, total_debt_service and
+debt_principal_repayment_real are the same payments deflated to real.
 
 Deliberately a flat dataclass with plain fields rather than a nested
 structure — the point of this scaffold is that every line in the Excel
@@ -50,13 +54,16 @@ class Period:
 
     # Unlevered (project) view, used for project NPV/IRR
     unlevered_taxable_profit: float = 0.0
-    unlevered_tax: float = 0.0
+    unlevered_tax: float = 0.0              # pre-grant view
+    unlevered_tax_post_grant: float = 0.0   # post-grant view (grant tax effect included)
     unlevered_cash_flow_pre_grant: float = 0.0
     unlevered_cash_flow_post_grant: float = 0.0
 
     # Capex / working capital
     capex: float = 0.0
     working_capital_change: float = 0.0
+    working_capital_release: float = 0.0   # funded WC + reserve released at disposal (real)
+    residual_value: float = 0.0            # sale / hand-over value at disposal (real)
 
     # Funding cash movements
     grant_cash_receipt: float = 0.0
@@ -68,7 +75,8 @@ class Period:
     debt_interest: float = 0.0
     debt_principal_repayment: float = 0.0
     debt_closing: float = 0.0
-    total_debt_service: float = 0.0
+    total_debt_service: float = 0.0             # REAL (deflated) interest + principal
+    debt_principal_repayment_real: float = 0.0  # debt_* balance columns are NOMINAL (bank statement)
 
     # Cash roll-forward
     opening_cash: float = 0.0
@@ -77,6 +85,7 @@ class Period:
     # Debt-service metrics
     cfads: float = 0.0
     dscr: Optional[float] = None
+    deflator: float = 1.0   # 1 / (1 + inflation)^period
 
 
 def periods_to_dataframe(periods: List[Period]) -> pd.DataFrame:
